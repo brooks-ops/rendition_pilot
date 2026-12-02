@@ -90,12 +90,7 @@ def safe_account_number(value: Any) -> str:
 
 def get_recommended_value(result: dict[str, Any]) -> Any:
     assessment = result.get("assessment_summary", {}) or {}
-    return (
-        assessment.get("recommended_value")
-        or assessment.get("recommended_market_value")
-        or assessment.get("recommended_assessed_value")
-        or assessment.get("extracted_value")
-    )
+    return next((assessment.get(key) for key in ('recommended_value','recommended_market_value','recommended_assessed_value','extracted_value') if assessment.get(key) is not None),None)
 
 
 def get_decision_label(decision: Any) -> str:

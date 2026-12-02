@@ -8,7 +8,7 @@ def test_review_save_download_filename_uses_account_number_without_stamped_suffi
 
     request = SaveReviewRequest(
         file_name="uploaded_rendition.pdf",
-        file_base64=base64.b64encode(b"%PDF original").decode("ascii"),
+        file_base64=base64.b64encode(b"%PDF-1.7 original").decode("ascii"),
         result={},
         final_record={"account_number": "P12345"},
     )
