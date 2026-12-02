@@ -95,3 +95,4 @@ def test_lock_succeeds_when_persistence_layer_raises(monkeypatch):
 
     assert response["persisted"] is False
     assert response["final_record"]["account_number"] == "P0001234"
+    assert "district review record could not be saved" in response["persistence_warning"]
