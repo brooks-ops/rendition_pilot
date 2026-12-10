@@ -1,0 +1,13 @@
+{
+  "source": "lcad_residential_1111.docx",
+  "source_sha256": "e71445650fb2a7dc7a23dfe9efbf7a0e01efcd1e3f3ad92cfb20fef6b4d95bad",
+  "normalized_by": "lcad_1111.render_cards",
+  "sample_values_removed": [
+    "2500",
+    "JPS",
+    "BP1",
+    "1111",
+    "2027"
+  ],
+  "page_size": "US Letter"
+}

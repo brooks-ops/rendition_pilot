@@ -375,6 +375,16 @@ class AccountCardSaveRequest(IntelligenceItemRequest):
     data: dict[str, Any]
 
 
+class AccountCardPdfRequest(IntelligenceItemRequest):
+    version: int = Field(ge=0)
+    data: dict[str, Any] | None = None
+
+
+class AccountCardsPdfRequest(BaseModel):
+    access_token: str
+    cards: list[PrintedCardRef] = Field(min_length=1,max_length=1000)
+
+
 class CadCandidatesRequest(IntelligenceItemRequest):
     account_number: str | None = Field(default=None, max_length=80)
     offset: int = Field(default=0, ge=0, le=500)
@@ -2966,19 +2976,57 @@ def intelligence_account_card(request: IntelligenceItemRequest) -> dict[str, Any
     activity_analytics.record_activity(district, 'account_summary_generated', 'business_intelligence', request.source_table, item.id)
     summary=comptroller_new_account_enrichment.account_card_to_dict(card)
     from app.comptroller.account_card_form import form
-    from app.active_p_reference import LCAD_ID
-    if district.district_id==LCAD_ID and item.signal_type=='new_business':
-        from app.comptroller import lcad_review
-        try:
-            prepared=lcad_review.prepare(district,items=[item])
-            if prepared['rows']:
-                review=prepared['rows'][0]
-                summary['lcad_review']=review
-                summary['personal_property_accounts']=sorted(set(summary.get('personal_property_accounts',[]))|set(review['p_accounts']))
-                summary['exceptions']=list(dict.fromkeys(summary.get('exceptions',[])+review['warnings']))
-        except (ValueError,ComptrollerServiceError,requests.RequestException) as exc:
-            raise HTTPException(503,'The active P-account review could not be loaded. Retry before preparing the card.') from exc
+    evidence=item.raw.get('evidence') or {}
+    summary['personal_property_accounts']=sorted(set(summary.get('personal_property_accounts',[]))|set(evidence.get('candidate_p_accounts') or []))
+    summary['exceptions']=list(dict.fromkeys(summary.get('exceptions',[])+(evidence.get('warnings') or [])))
+    # Duplicate checks belong to ingestion. Fetching all 19k P accounts for each
+    # card caused 20+ sequential database calls and added no new appraisal facts.
     return {"card":to_jsonable({**summary,**form(item,jurisdiction,summary)})}
+
+
+def _card_pdf_response(cards,filename):
+    from app.comptroller.account_card_pdf import render_many
+    return {'pdf_base64':base64.b64encode(render_many(cards)).decode('ascii'),'filename':filename}
+
+
+@app.post('/api/admin/intelligence/account-card/pdf')
+def intelligence_account_card_pdf(request: AccountCardPdfRequest):
+    from app.comptroller.account_card_form import eligible,validate,NewAccountEnrichmentError
+    district=require_bpp_access(request.access_token)
+    item=_require_own_district_item(district,request.source_table,request.item_id)
+    if district.district_slug!='lubbock-cad' or not eligible(item):raise HTTPException(400,'The LCAD card template is available only for LCAD new-account reviews.')
+    if request.version!=item.raw.get('account_card_version',0):raise HTTPException(409,'Card changed. Reload the saved card before printing.')
+    data=request.data if request.data is not None else item.raw.get('account_card_draft')
+    if data is None:raise HTTPException(400,'Save the card before printing.')
+    try:clean=validate(data if request.data is not None else {k:v for k,v in data.items() if k!='additional_permit_date'})
+    except NewAccountEnrichmentError as exc:raise HTTPException(400,str(exc)) from exc
+    return _card_pdf_response([(clean,request.data is not None)],'LCAD-new-account-card.pdf')
+
+
+@app.post('/api/admin/intelligence/account-cards/pdf')
+def completed_account_cards_pdf(request: AccountCardsPdfRequest):
+    district=require_bpp_access(request.access_token)
+    if district.district_slug!='lubbock-cad':raise HTTPException(400,'LCAD cards only.')
+    requested={}
+    try:
+        for card in request.cards:
+            identifier=str(card.id);version=card.version
+            if version<1 or identifier in requested:raise ValueError()
+            requested[identifier]=version
+    except (ValueError,TypeError,KeyError):raise HTTPException(400,'Select saved card versions.')
+    rows={}
+    try:
+        ids=list(requested)
+        for start in range(0,len(ids),100):
+            result=comptroller_cad_review._request('GET','bpp_intelligence_items',params={
+                'district_id':f'eq.{district.district_id}','id':'in.('+','.join(ids[start:start+100])+')',
+                'status':'eq.RESOLVED','select':'id,reviewed_by,account_card_draft,account_card_version',
+                **({'reviewed_by':f'eq.{district.user_id}'} if district.role!='admin' else {}),'limit':100})
+            rows.update({r['id']:r for r in result})
+    except ComptrollerServiceError as exc:raise HTTPException(503,'Saved cards are unavailable. Retry.') from exc
+    if set(rows)!=set(requested) or any(not rows[i].get('account_card_draft') or rows[i].get('account_card_version')!=v for i,v in requested.items()):
+        raise HTTPException(409,'Some cards changed or are unavailable to you. Reload completed cards.')
+    return _card_pdf_response([(rows[i]['account_card_draft'],False) for i in requested],'LCAD-completed-account-cards.pdf')
 
 
 @app.post("/api/admin/intelligence/account-cards/completed")

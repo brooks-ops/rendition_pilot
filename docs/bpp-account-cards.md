@@ -135,17 +135,56 @@ card exercise verified two value rows, corrected identity, optional-field
 preservation, read-only completion, print request and a one-page PDF. A physical
 office printer and the appraisers' production sessions require office verification.
 
-### LCAD printed card layout
+### Original LCAD template PDF (December 10, 2026 correction)
 
-The LCAD print/PDF renderer follows the supplied LCAD card arrangement retained
-in `app/comptroller/templates/lcad_residential_1111.docx`: district header and
-property/appraiser lines, mailing left and situs right, map/neighborhood/comments
-and property links in the upper left, contact/legal/TUG on the right, remaining
-codes and permits lower left, and the four valuation rows plus total lower right.
-Values come from the saved appraiser card; the template's example $2,500 is
-never copied. More than four populated valuation rows are retained, and long
-content is allowed to grow rather than being clipped. Sales-tax ID and contact
-email are retained alongside the original fields. The retired duplicate permit
-date remains removed. This is an HTML print rendering of the LCAD arrangement;
-the existing 1111 Word batch template and download are unchanged. Other counties
-retain their existing generic card layout and district branding.
+LCAD cards now download as real PDFs painted onto a blank render of the **same
+Word template used by the 1111 batch**. The previous recreated HTML arrangement
+has been removed from LCAD output. The original labels, grid, borders and page
+positions are retained. Values are inserted into that template; no $2,500 sample
+value or merge placeholder is retained. Single-card and completed-batch PDFs use
+the same renderer. Other districts retain their existing output.
+
+`account_card_pdf.py` uses the committed `templates/lcad_card_blank.pdf`; its
+`.source.json` pins the original DOCX hash. Rebuild only when that DOCX changes:
+`PYTHONPATH=. python3 tools/build_lcad_card_pdf_template.py`. LibreOffice is needed
+only for this developer operation. Runtime uses installed PyMuPDF/reportlab;
+Render and appraiser computers need no Office installation or new configuration.
+
+Long values that cannot fit the original field are preserved on clearly labeled
+continuation pages. More than four valuation rows receive another original card
+page; all rows and the decimal total are retained. Supplemental facts without a
+slot on the original template appear below the card or on a continuation, rather
+than changing the supplied grid. Print at Actual size / 100%. The explicit
+Download PDF link saves the actual generated PDF, independent of browser HTML
+printing. Existing print confirmation remains an explicit acknowledgement.
+
+`account-card/pdf` rechecks district ownership and the saved version, or renders
+an explicitly submitted draft preview. `account-cards/pdf` accepts completed
+saved versions only and filters by district and completing appraiser (admins may
+print their district's team cards). It rejects missing/stale/unauthorized cards
+before rendering any batch. Neither endpoint changes a draft, resolution, claim,
+print record, or CRS account. No migration is required.
+
+### Faster review and visible parcel codes
+
+TUG, Map and NBHD are visible in the main **R account and parcel codes** group,
+next to the R account. They are no longer hidden in Additional details. A fresh
+linked-parcel lookup supplies code defaults; stored draft edits still win.
+
+Opening a card no longer invokes `lcad_review.prepare`, which downloaded and
+indexed the entire 19,295-account active reference on every open (20+ sequential
+database requests just for the reference). Duplicate evidence and candidate P
+accounts come from the existing imported review. The linked parcel is refreshed
+once; this does not assert that duplicate checks are current. Full duplicate
+scans remain in workbook checking. For regular staff, opening an assigned New
+Accounts task uses the existing investigate/reservation endpoint directly; admin
+oversight stays read-only until Start editing. Another appraiser's active claim
+falls back to read-only viewing. Scope, reservations and save-version checks are
+unchanged. Cold starts on Render's free instance may still delay the first use.
+
+Pulled facts are displayed as compact, readable summaries, with **Edit** controls
+for corrections. Inputs remain in the same form and retain their values while
+collapsed. The appraiser can focus on the five appraisal entries without tabbing
+through already-correct imported facts. Editing a fact updates its visible summary
+immediately. Missing codes display **Not supplied**. Download and print output
+use the saved draft version, including those edits.

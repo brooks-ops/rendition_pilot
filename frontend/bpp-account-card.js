@@ -30,20 +30,27 @@ const BppAccountCard = (() => {
   }
   function fieldHtml(f,d,required=false) {
     const id='account-card-'+f.name;
-    const input=f.name==='new_value'?`<select id="${id}" data-card-field="${f.name}"><option value="">Not entered</option>${['Y','N'].map(v=>`<option value="${v}" ${d[f.name]===v?'selected':''}>${v==='Y'?'Yes':'No'}</option>`).join('')}</select>`:f.type==='textarea'||f.name==='legal_description'?`<textarea id="${id}" data-card-field="${f.name}" rows="2" maxlength="${f.name==='comments'?4000:500}">${esc(d[f.name])}</textarea>`:`<input id="${id}" data-card-field="${f.name}" type="${f.type}" ${f.type==='number'?'min="1900" max="2200" step="1"':''} maxlength="500" value="${esc(d[f.name])}">`;
+    const input=f.name==='new_value'?`<select id="${id}" data-card-field="${f.name}"><option value="">Not entered</option>${['Y','N'].map(v=>`<option value="${v}" ${d[f.name]===v?'selected':''}>${v==='Y'?'Yes':'No'}</option>`).join('')}</select>`:f.type==='textarea'||f.name==='legal_description'?`<textarea id="${id}" data-card-field="${f.name}" rows="2" maxlength="${f.name==='comments'?4000:500}">${esc(d[f.name])}</textarea>`:`<input id="${id}" data-card-field="${f.name}" type="${f.type}" ${f.type==='number'?'min="1900" max="2200" step="1"':''} maxlength="500" ${['tug','map_id','neighborhood'].includes(f.name)?'placeholder="Not supplied"':''} value="${esc(d[f.name])}">`;
     return `<div class="field ${f.type==='textarea'||['legal_description','situs_address','mailing_name','mailing_address'].includes(f.name)?'account-card-wide':''}"><label for="${id}">${esc(f.label)}${required?' <span class="account-card-required">Required</span>':''}</label>${input}${f.name==='last_inspected'?'<button type="button" class="secondary" data-card-today>Use today</button>':''}</div>`;
+  }
+  function factHtml(name,label,data) {
+    return `<div class="account-card-fact"><span>${esc(label)}</span><strong data-card-fact="${name}">${esc(data[name]||'Not supplied')}</strong></div>`;
+  }
+  function updateFacts(data) {
+    root().querySelectorAll('[data-card-fact]').forEach(el=>{el.textContent=data[el.dataset.cardFact]||'Not supplied';});
   }
   function render() {
     const c=state.card,d=c.data,fields=c.sections.flatMap(s=>s.fields);
-    const primary=['business_name','owner_contact','mailing_name','situs_address','situs_city','situs_state','situs_zip','mailing_address','mailing_city','mailing_state','mailing_zip','property_link','tax_year','appraiser','appraiser_code','legal_description','sic'];
+    const primary=['business_name','owner_contact','mailing_name','situs_address','situs_city','situs_state','situs_zip','mailing_address','mailing_city','mailing_state','mailing_zip','property_link','tug','map_id','neighborhood','tax_year','appraiser','appraiser_code','legal_description','sic'];
     const group=(names)=>names.map(name=>fields.find(f=>f.name===name)).filter(Boolean).map(f=>fieldHtml(f,d,c.appraiser_entry_required&&['legal_description','sic'].includes(f.name))).join('');
     const segments=d.segments;
     root().innerHTML=`<div class="account-card-heading"><div><h3>New account card</h3><p class="subtle">${esc(c.district_name)} · Verify, fill in, then print.</p></div><div class="button-row"><button type="button" data-card-reserve>Start editing</button><button type="button" class="secondary" data-card-print>Preview card</button></div></div>
       <p class="subtle" data-card-edit-note></p>
       ${c.existing_accounts?.length?`<div class="status warn">Possible existing BPP accounts: ${esc(c.existing_accounts.join(', '))}. Check these before finishing a new card.</div>`:''}
       <section class="account-card-section"><h4><span class="account-card-step">1</span> Verify the information</h4><p class="subtle">Check the pulled details and correct anything that is wrong. Empty fields have not been supplied.</p>
-      <div class="account-card-grid">${group(['business_name','owner_contact','property_link','tax_year','appraiser','appraiser_code'])}</div>
-      <div class="account-card-addresses"><div><h5>Business location</h5><div class="account-card-grid">${group(['situs_address','situs_city','situs_state','situs_zip'])}</div></div><div><h5>Mailing address</h5><p class="subtle">Confirm where this business receives mail.</p><button type="button" class="secondary" data-card-copy>Same as business location</button><div class="account-card-grid">${group(['mailing_name','mailing_address','mailing_city','mailing_state','mailing_zip'])}</div></div></div></section>
+      <div class="account-card-facts">${factHtml('business_name','Business / DBA',d)}${factHtml('owner_contact','Owner',d)}</div><details class="account-card-edit"><summary>Edit business / owner</summary><div class="account-card-grid">${group(['business_name','owner_contact'])}</div></details>
+      <div class="account-card-valuation"><h5>R account and parcel codes</h5><div class="account-card-facts account-card-code-facts">${[['property_link','R account(s)'],['tug','TUG'],['map_id','Map'],['neighborhood','NBHD'],['tax_year','Tax year'],['appraiser','Appraiser'],['appraiser_code','Appraiser code']].map(([name,label])=>factHtml(name,label,d)).join('')}</div><details class="account-card-edit"><summary>Edit R account / codes</summary><div class="account-card-grid">${group(['property_link','tug','map_id','neighborhood','tax_year','appraiser','appraiser_code'])}</div></details></div>
+      <div class="account-card-addresses"><div><h5>Business location</h5><div class="account-card-facts">${[['situs_address','Street / suite'],['situs_city','City'],['situs_state','State'],['situs_zip','ZIP']].map(([name,label])=>factHtml(name,label,d)).join('')}</div><details class="account-card-edit"><summary>Edit business address</summary><div class="account-card-grid">${group(['situs_address','situs_city','situs_state','situs_zip'])}</div></details></div><div><h5>Mailing address</h5><div class="account-card-facts">${[['mailing_name','Recipient'],['mailing_address','Street / PO box'],['mailing_city','City'],['mailing_state','State'],['mailing_zip','ZIP']].map(([name,label])=>factHtml(name,label,d)).join('')}</div><details class="account-card-edit"><summary>Add / edit mailing address</summary><p class="subtle">Confirm where this business receives mail.</p><button type="button" class="secondary" data-card-copy>Same as business location</button><div class="account-card-grid">${group(['mailing_name','mailing_address','mailing_city','mailing_state','mailing_zip'])}</div></details></div></div></section>
       <section class="account-card-section"><h4><span class="account-card-step">2</span> Fill in the appraisal details</h4><p class="subtle">Enter the legal description, SIC, value, value method and type code.${c.appraiser_entry_required?' These are required to complete this review.':''}</p><div class="account-card-grid">${group(['legal_description','sic'])}</div>
       <div class="account-card-segments">${segments.map((row,i)=>`<div data-card-segment class="account-card-valuation"><div class="account-card-heading"><h5>${i===0?'Account value':'Additional value '+(i+1)}</h5>${segments.length>1?`<button type="button" class="secondary" data-card-remove="${i}" aria-label="Remove value ${i+1}">Remove</button>`:''}</div><div class="account-card-grid">${[['flat_value','Value ($)'],['valuation_method','Value method'],['type_code','Type code']].map(([name,label])=>`<div class="field"><label for="card-segment-${i}-${name}">${label}${c.appraiser_entry_required?' <span class="account-card-required">Required</span>':''}</label><input id="card-segment-${i}-${name}" aria-label="Value ${i+1} ${label}" data-segment-field="${name}" ${name==='flat_value'?'type="number" step="0.01"':'type="text" maxlength="80"'} value="${esc(row[name])}"></div>`).join('')}</div><details><summary>Additional appraisal method (optional)</summary><div class="field"><label for="card-segment-${i}-appraisal_method">Appraisal method</label><input id="card-segment-${i}-appraisal_method" data-segment-field="appraisal_method" maxlength="80" value="${esc(row.appraisal_method)}"></div></details></div>`).join('')}</div>
       <div class="account-card-total"><button type="button" class="secondary" data-card-add>Add another value</button><strong>Total value: <span data-card-total>${totalLabel(d)}</span></strong></div></section>
@@ -78,39 +85,57 @@ const BppAccountCard = (() => {
     } catch(error) { if(seq===state.seq)message(error.message,true);return false; }
     finally { if(seq===state.seq){state.saving=false;access();} }
   }
-  function print(existingWindow, savedOnly=false) {
-    if(!state.card)return;const c=state.card,d=savedOnly?c.data:read(),win=existingWindow||window.open('','_blank');if(!win){message('Allow pop-ups to print this card.',true);return;}
-    win.document.write(printHtml(c,d,state.dirty));win.document.close();win.document.querySelectorAll('[data-print-card]').forEach(button=>button.onclick=()=>win.print());
-    if(!state.dirty&&c.version>0&&state.options.confirmPrinted){const id=state.options.selected().id,version=c.version,confirm=state.options.confirmPrinted;attachPrintConfirmation(win,()=>confirm(id,version));}
+  function showPdf(win,result,confirmPrinted) {
+    const bytes=Uint8Array.from(atob(result.pdf_base64),c=>c.charCodeAt(0));
+    const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+    win.document.write(`<!doctype html><html><head><title>LCAD new account card</title><style>body{margin:0;font:14px Arial}header{padding:12px;background:#f8f4eb}button,a{margin-right:12px}iframe{width:100%;height:85vh;border:0}@media print{header,.print-help{display:none}}</style></head><body><header><button data-print-card>Print card</button><a href="${url}" download="${esc(result.filename)}">Download PDF</a><span>Print the PDF at Actual size / 100%.</span></header><iframe id="card-pdf" title="Completed LCAD account card" src="${url}"></iframe></body></html>`);win.document.close();
+    const frame=win.document.getElementById('card-pdf');
+    let ready=false,requested=false;
+    const perform=()=>{try{frame.contentWindow.focus();frame.contentWindow.print();}catch{message('Use the PDF toolbar to print or download the saved PDF.');}};
+    const trigger=()=>{if(ready)perform();else requested=true;};
+    frame.addEventListener('load',()=>{ready=true;if(requested){requested=false;perform();}},{once:true});
+    win.document.querySelectorAll('[data-print-card]').forEach(button=>button.onclick=trigger);
+    win.renditionPrint=trigger;
+    if(confirmPrinted)attachPrintConfirmation(win,confirmPrinted,trigger);
+    // The output owns this Blob until its window closes, so downloads remain usable.
+    win.addEventListener('pagehide',()=>URL.revokeObjectURL(url),{once:true});
   }
-  function lcadPrintBody(c,d,dirty) {
-    const value=name=>esc(d[name])||'&nbsp;';
-    const line=(label,name)=>`<div class="lcad-line"><span>${label}</span><b>${value(name)}</b></div>`;
-    const address=(name,street,city,state,zip)=>`${value(name)}<br>${value(street)}<br>${[d[city],d[state],d[zip]].filter(Boolean).map(esc).join(' ')}`;
-    const rows=d.segments.filter(r=>Object.values(r).some(v=>String(v).trim()!==''));
-    while(rows.length<4)rows.push({});
-    return `<div class="lcad-card"><header class="lcad-header"><div><strong>${esc(c.district_name)}</strong><div class="lcad-subtitle">Personal Property Field Review Worksheet</div><p>2109 Ave Q, PO BOX 10542, Lubbock, TX 79408</p><p>Voice: (806) 762-5000 Fax: (809)749-1236</p></div><div>${line('Property ID','property_id')}${line('Appraiser','appraiser')}<div class="lcad-year">Tax year: ${value('tax_year')}</div></div></header>
-      ${dirty||!c.saved_at?'<p class="print-help lcad-draft">DRAFT - '+(dirty?'unsaved changes':'not saved')+'</p>':''}
-      <div class="lcad-quadrants"><section class="lcad-quadrant"><h2>Mailing Name &amp; Address</h2><div class="lcad-address">${address('mailing_name','mailing_address','mailing_city','mailing_state','mailing_zip')}</div><div class="lcad-pair">${line('Map #','map_id')}${line('NHBD','neighborhood')}</div><div class="lcad-line"><span>Comments</span><b class="lcad-notes">${value('comments')}</b></div><div class="lcad-pair">${line('Property Link','property_link')}${line('Link Reason','link_reason')}</div></section>
-      <section class="lcad-quadrant"><h2>Location Name &amp; Address (Situs)</h2><div class="lcad-address">${address('business_name','situs_address','situs_city','situs_state','situs_zip')}</div>${line('Owner name','owner_contact')}${line('Owner Phone','contact_phone')}${line('Contact Name','contact_name')}${line('Contact email','contact_email')}<div class="lcad-line"><span>Legal Description</span><b class="lcad-notes">${value('legal_description')}</b></div>${line('Tug','tug')}</section>
-      <section class="lcad-quadrant lcad-codes"><div class="lcad-pair">${line('STPB Code','stpb_code')}${line('Last Inspected','last_inspected')}</div><div class="lcad-pair">${line('Appraiser','appraiser')}${line('SECTION',d.section?'section':'appraiser_code')}</div>${d.section&&d.appraiser_code&&d.section!==d.appraiser_code?line('Appraiser code','appraiser_code'):''}<div class="lcad-pair">${line('NBHD','neighborhood')}${line('SIC','sic')}</div>${line('Permit ID:','permit_id')}${line('Issued:','permit_issued')}${line('Sales tax ID:','sales_tax_id')}<div class="lcad-pair">${line('New Value: (Y/N)','new_value')}${line('New Val Yr','new_value_year')}</div></section>
-      <section class="lcad-quadrant lcad-values"><table><thead><tr><th>Segments:</th><th>Val Meth</th><th>Type Code</th><th>Flat Value</th><th>Appr Method</th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td>${segmentFields.map(([name])=>`<td>${esc(r[name])||'&nbsp;'}</td>`).join('')}</tr>`).join('')}</tbody></table><p class="lcad-total"><b>Total Value: ${totalLabel(d)}</b></p></section></div></div>`;
+  async function print(existingWindow, savedOnly=false) {
+    if(!state.card)return false;
+    const c=state.card,d=savedOnly?c.data:read(),options=state.options,item=options.selected(),seq=state.seq;
+    const win=existingWindow||window.open('','_blank');if(!win){message('Allow pop-ups to print this card.',true);return false;}
+    const confirmPrinted=!state.dirty&&c.version>0&&options.confirmPrinted?()=>options.confirmPrinted(item.id,c.version):null;
+    if(c.profile==='lcad'){
+      win.document.body.textContent='Preparing your original LCAD card…';
+      try{
+        const draft=state.dirty||!c.version;
+        const result=await options.send('/api/admin/intelligence/account-card/pdf',{source_table:item.source_table,item_id:item.id,version:c.version,...(draft?{data:d}:{})});
+        if(seq!==state.seq||win.closed){win.close();return false;}
+        showPdf(win,result,confirmPrinted);return true;
+      }catch(error){win.close();if(seq===state.seq)message('PDF unavailable: '+error.message,true);return false;}
+    }
+    win.document.write(printHtml(c,d,state.dirty));win.document.close();win.document.querySelectorAll('[data-print-card]').forEach(button=>button.onclick=()=>win.print());
+    if(confirmPrinted)attachPrintConfirmation(win,confirmPrinted);return true;
   }
   function printHtml(c,d,dirty=false) {
     const field=(label,value)=>`<div class="field"><b>${esc(label)}</b><div>${esc(value)||'—'}</div></div>`;
-    return `<!doctype html><html><head><title>${esc(d.business_name)} — New account card</title><style>body{font:12px Arial;color:#182b27;margin:28px}h1{font-size:19px}h2{font-size:14px;border-bottom:1px solid #aaa;padding-bottom:5px;margin:18px 0 9px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.field{break-inside:avoid;white-space:pre-wrap;overflow-wrap:anywhere}.field b{font-size:10px;color:#555}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:7px;text-align:left}@media print{button,.print-help{display:none}body{margin:0;font-size:10px;line-height:1.2}h1{font-size:16px;margin:0 0 6px}h2{font-size:12px;margin:10px 0 5px;padding-bottom:3px}.grid{gap:6px 10px}.field b{font-size:9px}td,th{padding:4px}p{margin:7px 0}.section{break-inside:avoid}thead{display:table-header-group}}.lcad-card{font:10px Arial;color:#000}.lcad-header{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-bottom:20px;padding:0 12px}.lcad-header strong{display:block;border-bottom:1px solid #888;padding-bottom:7px;font-size:13px}.lcad-subtitle{margin:6px 0}.lcad-header p{font-size:9px}.lcad-year{margin:8px 0;text-align:right}.lcad-quadrants{display:grid;grid-template-columns:1fr 1fr;border:1px solid #777}.lcad-quadrant{padding:16px;border-right:1px solid #777;border-bottom:1px solid #777;min-width:0;break-inside:avoid}.lcad-quadrant:nth-child(even){border-right:0}.lcad-quadrant:nth-last-child(-n+2){border-bottom:0}.lcad-quadrant h2{font-size:11px;text-decoration:underline;border:0;margin:0 0 6px;padding:0;font-weight:400}.lcad-address{min-height:82px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap}.lcad-line{display:flex;align-items:baseline;gap:7px;margin:11px 0;min-width:0}.lcad-line>span{font-size:9px;flex-shrink:0}.lcad-line>b{border-bottom:1px solid #888;flex:1;min-width:0;min-height:12px;font-size:10px;font-weight:400;white-space:pre-wrap;overflow-wrap:anywhere}.lcad-line .lcad-notes{min-height:40px}.lcad-pair{display:grid;grid-template-columns:1fr 1fr;gap:15px}.lcad-codes{display:flex;flex-direction:column;justify-content:space-between}.lcad-values{padding-top:30px}.lcad-values table{table-layout:fixed;font-size:9px}.lcad-values td,.lcad-values th{padding:6px 3px;overflow-wrap:anywhere}.lcad-values th{border:0;font-weight:400}.lcad-values td{height:35px;border-color:#888}.lcad-total{text-align:right;margin-top:15px}.lcad-draft{font-weight:bold;color:#8c390b}@media print{.lcad-card{width:100%}.lcad-header{gap:28px}.lcad-quadrant{padding:14px}.lcad-values td{height:34px}.lcad-quadrant h2{font-size:10px;margin:0 0 6px}.lcad-header p{margin:8px 0}.lcad-draft{display:block!important;color:#000}}@page{size:letter;margin:.35in .4in}</style></head><body><button data-print-card>Print / save PDF</button><p class="print-help">Choose a printer, or select Save as PDF in the print dialog.</p>${c.profile==='lcad'?lcadPrintBody(c,d,dirty):`<h1>${esc(c.district_name)}</h1><p>Personal property new account card · ${dirty?'Unsaved draft':c.saved_at?'Saved '+esc(new Date(c.saved_at).toLocaleString()):'Draft'}</p>${c.sections.map(s=>`<section class="section"><h2>${esc(s.title)}</h2><div class="grid">${s.fields.map(f=>field(f.label,d[f.name])).join('')}</div></section>`).join('')}<section class="section"><h2>Valuation segments</h2><table><thead><tr><th>Segment</th>${segmentFields.map(([,label])=>`<th>${label}</th>`).join('')}</tr></thead><tbody>${d.segments.filter(r=>Object.values(r).some(v=>String(v).trim()!=='')).map((r,i)=>`<tr><td>${i+1}</td>${segmentFields.map(([name])=>`<td>${esc(r[name])||'—'}</td>`).join('')}</tr>`).join('')}</tbody></table><p><b>Total value: ${totalLabel(d)}</b></p></section>`}</body></html>`;
+    return `<!doctype html><html><head><title>${esc(d.business_name)} — New account card</title><style>body{font:12px Arial;color:#182b27;margin:28px}h1{font-size:19px}h2{font-size:14px;border-bottom:1px solid #aaa;padding-bottom:5px;margin:18px 0 9px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.field{break-inside:avoid;white-space:pre-wrap;overflow-wrap:anywhere}.field b{font-size:10px;color:#555}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:7px;text-align:left}@media print{button,.print-help{display:none}body{margin:0;font-size:10px;line-height:1.2}h1{font-size:16px;margin:0 0 6px}h2{font-size:12px;margin:10px 0 5px;padding-bottom:3px}.grid{gap:6px 10px}.field b{font-size:9px}td,th{padding:4px}p{margin:7px 0}.section{break-inside:avoid}thead{display:table-header-group}}@page{size:letter;margin:.35in .4in}</style></head><body><button data-print-card>Print / save PDF</button><p class="print-help">Choose a printer, or select Save as PDF in the print dialog.</p><h1>${esc(c.district_name)}</h1><p>Personal property new account card · ${dirty?'Unsaved draft':c.saved_at?'Saved '+esc(new Date(c.saved_at).toLocaleString()):'Draft'}</p>${c.sections.map(s=>`<section class="section"><h2>${esc(s.title)}</h2><div class="grid">${s.fields.map(f=>field(f.label,d[f.name])).join('')}</div></section>`).join('')}<section class="section"><h2>Valuation segments</h2><table><thead><tr><th>Segment</th>${segmentFields.map(([,label])=>`<th>${label}</th>`).join('')}</tr></thead><tbody>${d.segments.filter(r=>Object.values(r).some(v=>String(v).trim()!=='')).map((r,i)=>`<tr><td>${i+1}</td>${segmentFields.map(([name])=>`<td>${esc(r[name])||'—'}</td>`).join('')}</tr>`).join('')}</tbody></table><p><b>Total value: ${totalLabel(d)}</b></p></section></body></html>`;
   }
-  function attachPrintConfirmation(win,confirmPrinted) {
-    win.document.querySelectorAll('[data-print-card]').forEach(button=>button.onclick=()=>win.print());
+  function attachPrintConfirmation(win,confirmPrinted,trigger=()=>win.print()) {
+    win.document.querySelectorAll('[data-print-card]').forEach(button=>button.onclick=trigger);
     const box=win.document.createElement('div');box.className='print-help';
     const button=win.document.createElement('button');button.textContent='I printed / saved this PDF';
     const status=win.document.createElement('p');status.setAttribute('role','status');status.textContent='After printing or saving successfully, confirm here to prevent duplicate printing.';
     box.append(button,status);win.document.body.prepend(box);
     button.onclick=async()=>{button.disabled=true;status.textContent='Saving print status…';try{await confirmPrinted();status.textContent='Confirmed: printed / PDF saved.';button.textContent='Printed / PDF saved';}catch(error){status.textContent=error.message;button.disabled=false;}};
   }
-  function batchPrint(cards,confirmPrinted) {
+  async function batchPrint(cards,confirmPrinted,pdfProducer) {
     if(!cards.length)return;
     const win=window.open('','_blank');if(!win)throw Error('Allow pop-ups to print the selected cards.');
+    if(cards.every(c=>c.profile==='lcad')){
+      try{if(!pdfProducer)throw Error('Reload the page to prepare LCAD PDFs.');win.document.body.textContent='Preparing original LCAD cards…';showPdf(win,await pdfProducer(cards),confirmPrinted);return;}
+      catch(error){win.close();throw error;}
+    }
     const documents=cards.map(c=>printHtml(c,c.data));
     const head=documents[0].split('<body>')[0].replace(/<title>.*?<\/title>/,'<title>Completed account cards</title>');
     const bodies=documents.map(html=>'<article class="batch-card">'+html.split('<body>')[1].split('</body>')[0]+'</article>').join('');
@@ -130,14 +155,13 @@ const BppAccountCard = (() => {
     if(win)win.document.body.textContent='Saving account card…';
     if(!await save()){win?.close();return;}
     if(seq!==state.seq||win?.closed){win?.close();return;}
-    if(win)print(win,true);
     state.finishing=true;access();
-    try { await options.complete(item,defer); }
+    try { if(win&&!await print(win,true))return;await options.complete(item,defer); }
     catch(error) { if(seq===state.seq)message('Card saved, but the review was not completed: '+error.message,true);return; }
     finally {if(seq===state.seq){state.finishing=false;access();}}
-    if(win&&!win.closed){try{win.print();}catch{ /* The saved output still offers its print button. */ }}
+    if(win&&!win.closed){try{if(win.renditionPrint)win.renditionPrint();else win.print();}catch{ /* The saved output still offers its print button. */ }}
   }
-  document.getElementById('intel-account-card').addEventListener('input',()=>{if(!state.card)return;state.dirty=true;root().querySelector('[data-card-total]').textContent=totalLabel(read());message('Unsaved changes.');});
+  document.getElementById('intel-account-card').addEventListener('input',()=>{if(!state.card)return;state.dirty=true;const data=read();updateFacts(data);root().querySelector('[data-card-total]').textContent=totalLabel(data);message('Unsaved changes.');});
   document.getElementById('intel-account-card').addEventListener('click',async event=>{
     const button=event.target.closest('button');if(!button||!state.card)return;
     if(button.hasAttribute('data-card-save'))return save();

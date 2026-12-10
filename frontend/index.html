@@ -229,7 +229,7 @@
     }
   </style>
   <link rel="stylesheet" href="/frontend/rendition-theme.css?v=20261024-beige">
-  <link rel="stylesheet" href="/frontend/bpp-workspace.css?v=20261210-simple-card1">
+  <link rel="stylesheet" href="/frontend/bpp-workspace.css?v=20261210-original-card3">
 </head>
 <body>
   <div id="bpp-shell" class="bpp-shell">
@@ -1050,9 +1050,9 @@
   </div>
 
   <script src="/frontend/auth-session.js?v=20261029-security1"></script>
-  <script src="/frontend/bpp-account-card.js?v=20261210-card-save-fix2"></script>
+  <script src="/frontend/bpp-account-card.js?v=20261210-original-card3"></script>
   <script src="/frontend/lcad-review.js?v=20261210-research5"></script>
-  <script src="/frontend/new-accounts.js?v=20261210-dashboard1"></script>
+  <script src="/frontend/new-accounts.js?v=20261210-faster-card3"></script>
   <script src="/frontend/lcad-review-upload.js?v=20261210-research5"></script>
   <script src="/frontend/lcad-1111.js?v=20261210-1111-review5"></script>
   <script src="/frontend/returned-mail.js?v=20261109research2"></script>
@@ -2474,7 +2474,12 @@
     const cadApi = (path, payload = {}) => fetchJson(`/api/admin/intelligence/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ access_token: appState.auth.access_token, ...payload }) });
     NewAccounts.configure({api:cadApi,escape:cadHtml,identity:()=>RenditionSession.identity()+':'+appState.auth?.district?.role,
       onItems:items=>{appState.newAccountItems=items;},open:async id=>{
-        const result=await cadApi('item',{source_table:'bpp_intelligence_items',item_id:id});
+        const payload={source_table:'bpp_intelligence_items',item_id:id};
+        let result;
+        // Reviewing an assigned task starts the existing reservation in one request.
+        // Admin oversight stays read-only until Start editing is chosen.
+        try{result=await cadApi(appState.auth?.district?.role==='admin'?'item':'investigate',payload);}
+        catch(error){if(error.status!==409)throw error;result=await cadApi('item',payload);}
         appState.newAccountItems=(appState.newAccountItems||[]).map(i=>i.id===id?{...i,...result.item}:i);
         appState.intelligence.items=(appState.intelligence.items||[]).map(i=>i.id===id&&i.source_table==='bpp_intelligence_items'?result.item:i);
         openIntelligenceDetail(id,'bpp_intelligence_items');
@@ -3124,7 +3129,7 @@
           if (sourceLine) sourceLine.textContent=`${item.source_label || item.source || ""} · Detected ${cadDate(item.first_detected_at)} · ${(appState.intelligence.selected.status || "").replaceAll("_"," ")}`;
           statusEl.textContent=path.endsWith("/release")?"Account released for another appraiser.":"Account reserved for you. Choose an outcome when finished."; statusEl.className="status success";
         } else { closeIntelligenceDetail(); showFlash(data.warning || (path.endsWith("/dismiss") ? "Item moved to the Resolved folder as dismissed." : (path.endsWith("/reopen")?"Review reopened and returned to Active.":"Account moved to the Resolved folder.")),data.warning?"warn":"success"); }
-        try { await Promise.all([refreshIntelligenceQueue(),refreshMailingQueue()]);
+        try { if(!newAccountsReviewing)await Promise.all([refreshIntelligenceQueue(),refreshMailingQueue()]);
           if(newAccountsReviewing && !(await NewAccounts.load()))throw new Error('New Accounts refresh failed');
           if(lcadReviewing && !(await LcadReview.load()))throw new Error('Review refresh failed');
           if(advance){const items=newAccountsReviewing?NewAccounts.visibleItems():lcadReviewing?LcadReview.visibleItems():prefix==='mailing'?appState.mailingIntelligence.items:appState.intelligence.items;const next=nextReview(items,item,previous);if(next)openIntelligenceDetail(next.id,next.source_table,lcadReviewing);else showFlash('Saved. No more available accounts match your active filters.','success');}
@@ -3155,7 +3160,7 @@
           })});
           if(appState.intelligence.selected?.id===completedItem.id){BppAccountCard.reset();closeIntelligenceDetail();}
           showFlash(result.warning||(defer?'Account card saved and completed. Use Print completed account cards when ready.':'Account card saved and review marked complete. Your print / PDF copy is open.'),result.warning?'warn':'success');
-          try{await Promise.all([refreshIntelligenceQueue(),refreshMailingQueue(),...($('view-new-accounts').classList.contains('active')?[NewAccounts.load()]:[])]);}
+          try{if($('view-new-accounts').classList.contains('active'))await NewAccounts.load();else await refreshIntelligenceQueue();}
           catch{showFlash('Review completed. Refresh the queue to see the latest status.','warn');}
         }
       });
@@ -3575,7 +3580,7 @@
       $('card-batch-all').addEventListener('click',()=>{completedCards.cards.filter(c=>!c.printed_at).forEach(c=>completedCards.selected.add(c.id));renderCompletedCards();});
       ['card-batch-appraiser','card-batch-print-status'].forEach(id=>$(id).addEventListener('change',()=>loadCompletedCards()));
       $('card-batch-none').addEventListener('click',()=>{completedCards.selected.clear();renderCompletedCards();});
-      $('card-batch-print').addEventListener('click',()=>{try{if(completedCards.owner!==RenditionSession.identity())return loadCompletedCards();const cards=completedCards.cards.filter(c=>completedCards.selected.has(c.id));if(cards.some(c=>c.printed_at)&&!confirm('Some selected cards were already printed / saved. Print them again?'))return;BppAccountCard.batchPrint(cards,()=>confirmPrintedCards(cards));}catch(error){$('card-batch-status').textContent=error.message;}});
+      $('card-batch-print').addEventListener('click',async()=>{try{if(completedCards.owner!==RenditionSession.identity())return loadCompletedCards();const cards=completedCards.cards.filter(c=>completedCards.selected.has(c.id));if(cards.some(c=>c.printed_at)&&!confirm('Some selected cards were already printed / saved. Print them again?'))return;await BppAccountCard.batchPrint(cards,()=>confirmPrintedCards(cards),cards=>fetchJson('/api/admin/intelligence/account-cards/pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({access_token:appState.auth.access_token,cards:cards.map(c=>({id:c.id,version:c.version}))})}));}catch(error){$('card-batch-status').textContent=error.message;}});
       $('intel-save-next').addEventListener('click',()=>intelligenceAction('/api/admin/intelligence/resolve',{resolution:$('intel-resolution').value,resolution_notes:$('intel-resolution-notes').value||null},true));
       $('intel-reopen').addEventListener('click',()=>intelligenceAction('/api/admin/intelligence/reopen',{}));
       $('intel-filter-city').addEventListener('change',()=>refreshIntelligenceQueue().catch(error=>showFlash(error.message,'error')));

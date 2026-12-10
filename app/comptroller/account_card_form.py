@@ -9,7 +9,7 @@ SECTIONS=[
  ('Mailing',[('mailing_name','Mailing name','text'),('mailing_address','Mailing address','text'),('mailing_city','Mailing city','text'),('mailing_state','Mailing state','text'),('mailing_zip','Mailing ZIP','text')]),
  ('Business location',[('business_name','Business / DBA name','text'),('situs_address','Street address / suite','text'),('situs_city','Situs city','text'),('situs_state','Situs state','text'),('situs_zip','Situs ZIP','text')]),
  ('Contacts',[('owner_contact','Owner name','text'),('contact_name','Contact name','text'),('contact_phone','Contact phone','tel'),('contact_email','Contact email','email')]),
- ('Property and codes',[('map_id','Map #','text'),('neighborhood','Neighborhood','text'),('legal_description','Legal description','text'),('property_link','R account(s)','text'),('link_reason','Link reason','text'),('tug','TUG','text'),('appraiser_code','Appraiser code','text'),('stpb_code','STPB code','text'),('last_inspected','Last inspected','date'),('section','Section','text'),('sic','SIC','text')]),
+ ('Property and codes',[('map_id','Map #','text'),('neighborhood','NBHD','text'),('legal_description','Legal description','text'),('property_link','R account(s)','text'),('link_reason','Link reason','text'),('tug','TUG','text'),('appraiser_code','Appraiser code','text'),('stpb_code','STPB code','text'),('last_inspected','Last inspected','date'),('section','Section','text'),('sic','SIC','text')]),
  ('Permit and valuation',[('sales_tax_id','Sales tax ID','text'),('permit_id','Permit ID','text'),('permit_issued','Permit issued','date'),('new_value','New value (Y / N)','text'),('new_value_year','New valuation year','number'),('comments','Comments','textarea')]),
 ]
 FIELDS={name:kind for _,fields in SECTIONS for name,_,kind in fields}
@@ -72,6 +72,10 @@ def form(item,jurisdiction,summary):
         business_name=item.business_name or '',situs_address=item.source_address or '',situs_city=item.source_city or '',situs_state=item.source_state or '',situs_zip=item.source_zip or '',
         map_id=summary.get('map_id') or '',neighborhood=summary.get('neighborhood') or '',property_link=summary.get('suggested_property_link') or '',tug=str(summary.get('tug') or ''),
         sales_tax_id=item.raw.get('source_taxpayer_id') or '',permit_issued=item.permit_start_date or '',new_value_year=year)
+    if jurisdiction.slug=='lubbock':
+        from .lcad_1111 import INITIALS
+        data['appraiser']=INITIALS.get(data['appraiser_code'],'')
+        data['section']=data['appraiser_code']
     review=summary.get('lcad_review')
     if review:
         # These are parcel-backed suggestions. Saved appraiser edits still win below.
@@ -87,6 +91,9 @@ def form(item,jurisdiction,summary):
         # Source facts are defaults only. These five appraisal decisions are never imported.
         data.update({k:str(v or '') for k,v in defaults.items() if k in FIELDS and k not in ({'sic','legal_description'} | ({'appraiser','appraiser_code','section','tug','map_id','neighborhood','property_link'} if review and review.get('bp_code') else set()))})
         data.update(sic='',legal_description='')
+        if summary.get('parcel_refreshed'):
+            # Retain draft edits below, but do not overwrite fresh parcel codes with import defaults.
+            data.update(tug=str(summary.get('tug') or ''),map_id=summary.get('map_id') or '',neighborhood=summary.get('neighborhood') or '')
     data['segments']=[{key:'' for key in SEGMENT_FIELDS} for _ in range(4)]
     saved=item.raw.get('account_card_draft')
     if saved:

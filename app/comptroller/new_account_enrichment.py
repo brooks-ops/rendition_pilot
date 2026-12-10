@@ -76,6 +76,7 @@ class AccountCard:
     # just a blank field (spec item 19: "automate the normal cases and make
     # the exceptions obvious"). Empty when everything resolved cleanly.
     exceptions: list[str]
+    parcel_refreshed: bool = False
 
 
 def _normalize_neighborhood_code(value: str | None) -> str | None:
@@ -199,11 +200,13 @@ def build_account_card(item: UnifiedIntelligenceItem, jurisdiction: Jurisdiction
     # property_enrichment.py rehydrates a cache hit.
     tug, neighborhood, map_id = item.tug, item.neighborhood, item.map_id
     property_record_id = item.raw.get("property_record_id")
+    parcel_refreshed=False
     if property_record_id:
         adapter = get_property_adapter(jurisdiction)
         record = adapter.get_property_by_id(jurisdiction, property_record_id)
         if record is not None:
             tug, neighborhood, map_id = record.tug, record.neighborhood, record.map_id
+            parcel_refreshed=True
 
     assignment = assign_appraiser(jurisdiction, tug=tug, neighborhood=neighborhood)
     personal_property_accounts = _extract_personal_property_accounts(item)
@@ -237,6 +240,7 @@ def build_account_card(item: UnifiedIntelligenceItem, jurisdiction: Jurisdiction
         suggested_property_link_reason=suggested_link_reason,
         generated_at=datetime.now(timezone.utc).isoformat(),
         exceptions=exceptions,
+        parcel_refreshed=parcel_refreshed,
     )
 
 
@@ -290,4 +294,5 @@ def account_card_to_dict(card: AccountCard) -> dict[str, Any]:
         "suggested_property_link_reason": card.suggested_property_link_reason,
         "generated_at": card.generated_at,
         "exceptions": card.exceptions,
+        "parcel_refreshed": card.parcel_refreshed,
     }

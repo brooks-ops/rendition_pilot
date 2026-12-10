@@ -157,3 +157,9 @@ body { font-size:14px; }
 .account-card-valuation>details{margin-top:12px;font-size:12px}
 .intel-outcome>summary{cursor:pointer;font-weight:600;padding:12px 0}
 @media(max-width:600px){.account-card-addresses,.account-card-addresses .account-card-grid,.account-card-valuation>.account-card-grid{grid-template-columns:1fr}}
+
+.account-card-facts{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin:8px 0}
+.account-card-fact{min-width:0}.account-card-fact span{display:block;font-size:11px;color:var(--muted,#66716b);margin-bottom:4px}.account-card-fact strong{font-size:14px;overflow-wrap:anywhere}
+.account-card-code-facts{grid-template-columns:repeat(4,minmax(0,1fr))}
+.account-card-edit{margin:12px 0 2px}.account-card-edit>summary{font-size:12px;cursor:pointer;color:var(--accent,#25493b)}.account-card-edit[open]>summary{margin-bottom:12px}
+@media(max-width:600px){.account-card-code-facts{grid-template-columns:1fr 1fr}}

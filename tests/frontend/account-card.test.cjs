@@ -3,16 +3,17 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync('frontend/bpp-account-card.js','utf8').replace('return {load,reset,eligible,auto,access,','return {save,finish,render,printHtml,attachPrintConfirmation,_setup:(s)=>Object.assign(state,s),load,reset,eligible,auto,access,');
-function fixture(fail=false,completeFail=false){
+function fixture(fail=false,completeFail=false,pdfFail=false){
+  const pdfRequests=[];
   const status={},reserve={},note={},rows=[],fields=[{dataset:{cardField:'business_name'},value:'Business <One>'}];
   const root={addEventListener(){},querySelectorAll:s=>s==='[data-card-field]'?fields:s==='[data-card-segment]'?rows:[],querySelector:s=>s==='[data-card-status]'?status:s==='[data-card-reserve]'?reserve:note};
-  let printCalls=0;const popup={print(){printCalls++;},closed:false,document:{querySelectorAll:()=>[],body:{},write(html){this.html=html;},close(){}},close(){this.closed=true;}};
-  const context={document:{getElementById:()=>root},window:{open:()=>popup},console};
+  let printCalls=0;const popup={print(){printCalls++;},closed:false,addEventListener(){},document:{getElementById:()=>({addEventListener(event,callback){callback();},contentWindow:{focus(){},print(){printCalls++;}}}),querySelectorAll:()=>[],body:{},write(html){this.html=html;},close(){}},close(){this.closed=true;}};
+  const context={document:{getElementById:()=>root},window:{open:()=>popup},atob:s=>Buffer.from(s,'base64').toString('binary'),Uint8Array,Blob,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},console};
   vm.createContext(context);vm.runInContext(source+';globalThis.api=BppAccountCard;',context);
   const item={id:'1',source_table:'bpp_intelligence_items',work_claim:{mine:true},status:'NEW'};
   let saves=0,completions=0;
-  context.api._setup({seq:1,dirty:true,card:{version:0,sections:[],data:{},district_name:'LCAD'},options:{selected:()=>item,complete:async i=>{assert.equal(i.id,'1');completions++;if(completeFail)throw Error('Completion failed');},send:async()=>{saves++;if(fail)throw Error('Save failed');return {version:1,saved_at:'2026-10-28T12:00:00Z'};}}});
-  return {api:context.api,popup,status,root,fields,rows,item,printCalls:()=>printCalls,saves:()=>saves,completions:()=>completions};
+  context.api._setup({seq:1,dirty:true,card:{version:0,sections:[],data:{},district_name:'LCAD'},options:{selected:()=>item,complete:async i=>{assert.equal(i.id,'1');completions++;if(completeFail)throw Error('Completion failed');},send:async(path,payload)=>{if(path.endsWith('/pdf')){pdfRequests.push(payload);if(pdfFail)throw Error('PDF offline');return {pdf_base64:'JVBERi0xLjQK',filename:'card.pdf'};}saves++;if(fail)throw Error('Save failed');return {version:1,saved_at:'2026-10-28T12:00:00Z'};}}});
+  return {api:context.api,popup,status,root,fields,rows,item,pdfRequests,printCalls:()=>printCalls,saves:()=>saves,completions:()=>completions};
 }
 test('finish saves first and exports a saved, escaped worksheet',async()=>{
   const f=fixture();await f.api.finish();assert.equal(f.saves(),1);assert.equal(f.api.isDirty(),false);
@@ -29,9 +30,9 @@ test('completion failure retains saved card and printable copy for retry',async(
 test('finish for later saves and completes without opening output',async()=>{
  const f=fixture();await f.api.finish(true);assert.equal(f.saves(),1);assert.equal(f.completions(),1);assert.equal(f.popup.document.html,undefined);
 });
-test('batch output contains every selected saved card with page breaks',()=>{
+test('batch output contains every selected saved card with page breaks',async()=>{
  const f=fixture();const card=name=>({district_name:'LCAD',saved_at:'2026-10-28',sections:[{title:'Business',fields:[{name:'business_name',label:'DBA'}]}],data:{business_name:name,segments:[]}});
- f.api.batchPrint([card('First & Co'),card('Second <Co>')]);
+ await f.api.batchPrint([card('First & Co'),card('Second <Co>')]);
  assert.match(f.popup.document.html,/First &amp; Co/);assert.match(f.popup.document.html,/Second &lt;Co&gt;/);assert.match(f.popup.document.html,/break-before:page/);assert.equal((f.popup.document.html.match(/class="batch-card"/g)||[]).length,2);
 });
 
@@ -66,9 +67,9 @@ test('required appraisal blanks prevent completion and retain draft values',asyn
  await f.api.finish();assert.equal(f.saves(),0);assert.equal(f.completions(),0);assert.equal(f.printCalls(),0);assert.match(f.status.textContent,/Enter value/);
 });
 
-test('legacy completed 1111 cards can batch print without workbook-only metadata',()=>{
+test('legacy completed 1111 cards can batch print without workbook-only metadata',async()=>{
  const f=fixture();const data={business_name:'Reviewed 1111',sic:'1111',segments:[]};const card={profile:'lcad',data,sections:[],district_name:'LCAD'};
- f.api.batchPrint([card]);assert.match(f.popup.document.html,/Reviewed 1111/);
+ let rendered;await f.api.batchPrint([card],null,async cards=>{rendered=cards;return {pdf_base64:'JVBERi0xLjQK',filename:'card.pdf'};});assert.equal(rendered[0].data.sic,'1111');assert.match(f.popup.document.html,/Download PDF/);
 });
 
 for(const action of ['save','finish','later'])test(`1111 appraiser ${action} works without import-only duplicate tags`,async()=>{
@@ -79,7 +80,7 @@ for(const action of ['save','finish','later'])test(`1111 appraiser ${action} wor
  if(action==='save')assert.equal(await f.api.save(),true);else await f.api.finish(action==='later');
  assert.equal(f.saves(),1);assert.equal(f.completions(),action==='save'?0:1);assert.equal(f.printCalls(),action==='finish'?1:0);
  assert.doesNotMatch(f.status.textContent||'',/duplicate check/);
- if(action==='finish')assert.match(f.popup.document.html,/1111/);
+ if(action==='finish'){assert.equal(f.pdfRequests.length,1);assert.equal(f.pdfRequests[0].version,1);assert.match(f.popup.document.html,/card-pdf/);}
 });
 
 test('output uses every filled field, escapes values and omits unused valuation rows',()=>{
@@ -89,11 +90,19 @@ test('output uses every filled field, escapes values and omits unused valuation 
 });
 
 
-test('LCAD print uses the supplied card arrangement and entered values rather than a generic field list',()=>{
- const f=fixture();const data={business_name:'Shop',mailing_name:'Owner',mailing_address:'PO BOX 1',situs_address:'100 MAIN ST',property_link:'R123',map_id:'509',neighborhood:'0313',appraiser:'JPS',appraiser_code:'BP1',tax_year:'2027',legal_description:'Verified legal',sic:'1111',segments:[{valuation_method:'C',type_code:'F',flat_value:'12345',appraisal_method:'Cost'}]};
- const html=f.api.printHtml({profile:'lcad',district_name:'Lubbock Central Appraisal District',saved_at:'saved',sections:[]},data);
- assert.match(html,/Personal Property Field Review Worksheet/);assert.match(html,/Mailing Name &amp; Address/);assert.match(html,/Location Name &amp; Address \(Situs\)/);
- assert.equal((html.match(/<section class="lcad-quadrant/g)||[]).length,4);
- for(const v of ['PO BOX 1','100 MAIN ST','R123','509','0313','JPS','BP1','Verified legal','12345','Cost'])assert.ok(html.includes(v),v);
- assert.equal((html.match(/<tr>/g)||[]).length,5);assert.match(html,/Total Value: \$12,345.00/);assert.doesNotMatch(html,/>2500</);
+test('TUG, Map and NBHD are in the visible parcel-code group, not optional details',()=>{
+ const f=fixture();const fields=['tug','map_id','neighborhood','property_link'].map(name=>({name,label:name,type:'text'}));
+ f.api._setup({card:{sections:[{title:'Property and codes',fields}],data:{tug:'1',map_id:'509',neighborhood:'0313',property_link:'R123',segments:[]},district_name:'LCAD'}});f.api.render();
+ const html=f.root.innerHTML;assert.match(html,/R account and parcel codes/);
+ for(const name of ['tug','map_id','neighborhood']){assert.equal((html.match(new RegExp('data-card-field="'+name+'"','g'))||[]).length,1);assert.ok(html.indexOf('data-card-field="'+name+'"')<html.indexOf('Additional details (optional)'));}
+});
+
+
+test('failed original PDF generation keeps the saved card open for retry and never completes it',async()=>{
+ const f=fixture(false,false,true);f.api._setup({card:{profile:'lcad',version:0,sections:[],data:{},district_name:'LCAD'}});
+ await f.api.finish();assert.equal(f.saves(),1);assert.equal(f.completions(),0);assert.equal(f.api.isDirty(),false);assert.equal(f.api.isSaving(),false);assert.equal(f.popup.closed,true);assert.match(f.status.textContent,/PDF unavailable: PDF offline/);
+});
+
+test('failed original PDF batch closes the empty output and reports the failure',async()=>{
+ const f=fixture();await assert.rejects(f.api.batchPrint([{profile:'lcad',data:{}}],null,async()=>{throw Error('Unavailable version');}),/Unavailable version/);assert.equal(f.popup.closed,true);
 });
