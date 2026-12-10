@@ -2985,7 +2985,7 @@ def intelligence_account_card(request: IntelligenceItemRequest) -> dict[str, Any
 def completed_account_cards(request: CompletedCardsRequest) -> dict[str, Any]:
     district = require_bpp_access(request.access_token)
     if not district.user_id:raise HTTPException(403,'A signed-in appraiser is required.')
-    from app.comptroller.account_card_form import SECTIONS, validate, total
+    from app.comptroller.account_card_form import SECTIONS, validate, total, review_duplicate_checked
     is_admin=district.role=='admin'
     if not is_admin and request.appraiser_id and str(request.appraiser_id)!=str(district.user_id):
         raise HTTPException(403,'Appraisers can only view their own completed cards.')
@@ -2998,7 +2998,7 @@ def completed_account_cards(request: CompletedCardsRequest) -> dict[str, Any]:
             rows=result['rows'];appraisers=result.get('appraisers',[]) if is_admin else []
         else:
             rows=comptroller_cad_review._request('GET','bpp_intelligence_items',params={
-            'select':'id,business_name,reviewed_at,account_card_draft,account_card_saved_at,account_card_version,bpp_account_card_prints(version,printed_at,printed_by)',
+            'select':'id,business_name,reviewed_at,evidence,account_card_draft,account_card_saved_at,account_card_version,bpp_account_card_prints(version,printed_at,printed_by)',
             'district_id':f'eq.{district.district_id}','reviewed_by':f'eq.{district.user_id}',
             'status':'eq.RESOLVED','account_card_draft':'not.is.null',
             'order':'reviewed_at.desc,id.desc','limit':'101','offset':str(request.offset)})
@@ -3013,7 +3013,7 @@ def completed_account_cards(request: CompletedCardsRequest) -> dict[str, Any]:
             'appraiser_label':next((a['label'] for a in appraisers if a['id']==row.get('reviewed_by')),None),
             'saved_at':row.get('account_card_saved_at'),'version':row.get('account_card_version'),
             'printed_at':row.get('printed_at') or next((p['printed_at'] for p in row.get('bpp_account_card_prints',[]) if p['version']==row.get('account_card_version')),None),
-            'data':data,'total_value':total(data),
+            'data':data,'total_value':total(data),'review_duplicate_checked':review_duplicate_checked(row.get('evidence')),
             'sections':[{'title':title,'fields':[{'name':n,'label':label,'type':kind} for n,label,kind in fields]} for title,fields in SECTIONS]})
     return {'cards':cards,'next_offset':request.offset+100 if len(rows)>100 else None,'appraisers':appraisers,'district_wide':is_admin}
 

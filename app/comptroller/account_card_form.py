@@ -5,11 +5,11 @@ from zoneinfo import ZoneInfo
 from .new_account_enrichment import NewAccountEnrichmentError
 
 SECTIONS=[
- ('Account',[('property_id','Property ID','text'),('appraiser','Appraiser / initials','text'),('tax_year','Tax year','number')]),
+ ('Account',[('property_id','New P account # (if assigned)','text'),('appraiser','Appraiser / initials','text'),('tax_year','Tax year','number')]),
  ('Mailing',[('mailing_name','Mailing name','text'),('mailing_address','Mailing address','text'),('mailing_city','Mailing city','text'),('mailing_state','Mailing state','text'),('mailing_zip','Mailing ZIP','text')]),
- ('Business location',[('business_name','Location / DBA name','text'),('situs_address','Situs address','text'),('situs_city','Situs city','text'),('situs_state','Situs state','text'),('situs_zip','Situs ZIP','text')]),
- ('Contacts',[('owner_contact','Owner contact','text'),('contact_name','Contact name','text'),('contact_phone','Contact phone','tel'),('contact_email','Contact email','email')]),
- ('Property and codes',[('map_id','Map #','text'),('neighborhood','Neighborhood','text'),('legal_description','Legal description','text'),('property_link','Property link','text'),('link_reason','Link reason','text'),('tug','TUG','text'),('appraiser_code','Appraiser code','text'),('stpb_code','STPB code','text'),('last_inspected','Last inspected','date'),('section','Section','text'),('sic','SIC','text')]),
+ ('Business location',[('business_name','Business / DBA name','text'),('situs_address','Street address / suite','text'),('situs_city','Situs city','text'),('situs_state','Situs state','text'),('situs_zip','Situs ZIP','text')]),
+ ('Contacts',[('owner_contact','Owner name','text'),('contact_name','Contact name','text'),('contact_phone','Contact phone','tel'),('contact_email','Contact email','email')]),
+ ('Property and codes',[('map_id','Map #','text'),('neighborhood','Neighborhood','text'),('legal_description','Legal description','text'),('property_link','R account(s)','text'),('link_reason','Link reason','text'),('tug','TUG','text'),('appraiser_code','Appraiser code','text'),('stpb_code','STPB code','text'),('last_inspected','Last inspected','date'),('section','Section','text'),('sic','SIC','text')]),
  ('Permit and valuation',[('sales_tax_id','Sales tax ID','text'),('permit_id','Permit ID','text'),('permit_issued','Permit issued','date'),('new_value','New value (Y / N)','text'),('new_value_year','New valuation year','number'),('comments','Comments','textarea')]),
 ]
 FIELDS={name:kind for _,fields in SECTIONS for name,_,kind in fields}
@@ -53,6 +53,13 @@ def total(data):
     amounts=[Decimal(r['flat_value']) for r in data.get('segments',[]) if r.get('flat_value','')!='']
     return str(sum(amounts,Decimal('0')).quantize(Decimal('.01'))) if amounts else None
 
+def review_duplicate_checked(evidence):
+    """Only server-recorded workbook checks permit individual 1111 review output."""
+    return bool(evidence and evidence.get('lcad_non1111_upload') is True
+        and evidence.get('reference_version') and evidence.get('upload_digest')
+        and evidence.get('duplicate_status') in {'No Active P Match','Possible Existing Account'})
+
+
 def form(item,jurisdiction,summary):
     if not eligible(item):raise NewAccountEnrichmentError('A new-account card is available for new-business and assumed-name leads.')
     data={name:'' for name in FIELDS}
@@ -91,6 +98,7 @@ def form(item,jurisdiction,summary):
             'data':data,'total_value':total(data),'version':item.raw.get('account_card_version',0),
             'saved_at':item.raw.get('account_card_saved_at'),'saved_by':item.raw.get('account_card_saved_by'),
             'appraiser_entry_required':workbook_review,
+            'review_duplicate_checked':review_duplicate_checked(item.raw.get('evidence')),
             'existing_accounts':summary.get('personal_property_accounts',[]),'checks':summary.get('exceptions',[])}
 
 

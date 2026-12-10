@@ -229,7 +229,7 @@
     }
   </style>
   <link rel="stylesheet" href="/frontend/rendition-theme.css?v=20261024-beige">
-  <link rel="stylesheet" href="/frontend/bpp-workspace.css?v=20261109-mailing-research">
+  <link rel="stylesheet" href="/frontend/bpp-workspace.css?v=20261210-simple-card1">
 </head>
 <body>
   <div id="bpp-shell" class="bpp-shell">
@@ -1010,6 +1010,7 @@
           <header class="intel-review-header"><div><div id="intel-detail-kind" class="subtle"></div><h2 id="intel-detail-title">Account review</h2></div><button id="intel-action-account-card" class="secondary hidden" type="button">Account card</button><button id="intel-detail-close" class="secondary" type="button" aria-label="Close review">✕</button></header>
           <div id="intel-work-status" class="status" role="status"></div><button id="intel-release-work" type="button" class="secondary hidden">Release account</button><div id="intel-detail-body"></div>
           <section id="returned-evidence" class="intel-support hidden"><h3>Returned-mail scans</h3><p id="returned-evidence-status" role="status"></p><div id="returned-evidence-list"></div><button id="returned-evidence-more" type="button" class="secondary hidden">Load older scans</button></section>
+          <section id="intel-extra-tools" class="hidden account-card-shell"><div id="intel-account-card" class="hidden"></div></section>
           <details id="cad-review-panel" class="hidden intel-support"><summary>Check or change the CAD account match</summary><div>
             <div class="subtle">Compare each account with the Comptroller details above. Confirming or rejecting a match saves an advisory decision and leaves the alert open.</div>
             <div class="button-row"><input id="cad-account-search" aria-label="Search CAD P account" placeholder="Find a P account by number"><button id="cad-account-find" class="secondary" type="button">Find account</button><button id="cad-account-address" class="secondary" type="button">Accounts at this address</button></div>
@@ -1020,7 +1021,7 @@
             <details><summary>Saved match decisions</summary><div id="cad-review-history" class="subtle"></div></details>
           </div></details>
 
-          <section class="intel-outcome"><h3>Handle this account</h3>
+          <details class="intel-outcome" id="intel-outcome-panel" open><summary>Other outcomes / review notes</summary>
           <p id="intel-next-step" class="subtle"></p>
           <div class="intel-outcome-fields">
             <div class="field">
@@ -1042,15 +1043,14 @@
           </div>
           <div class="button-row"><button id="intel-action-dismiss" class="secondary" type="button">Dismiss</button><span class="subtle">Saving records your review; it does not update the CAD system.</span></div>
           <div id="intel-detail-status" class="status hidden" role="status"></div>
-          </section>
-          <section id="intel-extra-tools" class="hidden account-card-shell"><div id="intel-account-card" class="hidden"></div></section>
+          </details>
 
         </section>
     </main>
   </div>
 
   <script src="/frontend/auth-session.js?v=20261029-security1"></script>
-  <script src="/frontend/bpp-account-card.js?v=20261210-appraiser-fields"></script>
+  <script src="/frontend/bpp-account-card.js?v=20261210-simple-card1"></script>
   <script src="/frontend/lcad-review.js?v=20261210-research5"></script>
   <script src="/frontend/new-accounts.js?v=20261210-dashboard1"></script>
   <script src="/frontend/lcad-review-upload.js?v=20261210-research5"></script>
@@ -3014,7 +3014,9 @@
       const mailing = item.signal_type === "mailing_address_change";
       $("intel-detail-title").textContent = item.business_name || item.legal_name || "Account review";
       $("intel-detail-kind").textContent = mailing ? "Mailing address change" : item.signal_type === "sales_tax_inactive" ? "Sales tax inactive" : item.signal_type === "county_clerk_dba" ? "County Clerk DBA" : "Business intelligence";
-      $("intel-detail-body").innerHTML = intelligenceMainDetailsHtml(item);renderAssignmentTools(item);
+      const cardFirst=BppAccountCard.eligible(item)&&BppAccountCard.auto(item);
+      $("intel-detail-body").innerHTML = cardFirst?'<details class="intel-support"><summary>Account matches and source evidence</summary>'+intelligenceMainDetailsHtml(item)+'</details>':intelligenceMainDetailsHtml(item);renderAssignmentTools(item);
+      $('intel-outcome-panel').open=!cardFirst;
       $("intel-next-step").textContent = item.signal_type === "county_clerk_dba" ? "Verify the filing and account match, then mark as complete. A filing or abandonment alone does not prove opening or closure." : mailing ? "Research the discrepancy and verify the intended recipient. If a correction is independently confirmed, make it in CAD and record the outcome here." : item.signal_type === "sales_tax_inactive" ? "Verify whether this business is still operating and record the account review outcome." : "Check the account match and determine whether an existing or new account is needed.";
       const copy = $("intel-copy-account");
       if (copy) copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(item.matched_account_number); copy.textContent="Copied"; } catch { copy.textContent="Select the account number above to copy"; } });
@@ -3151,7 +3153,7 @@
             access_token:appState.auth.access_token,source_table:completedItem.source_table,item_id:completedItem.id,
             resolution:'NEW_ACCOUNT_NEEDED',resolution_notes:[notes,defer?'New account card finished; queued for batch printing.':'New account card finished; print / PDF copy prepared.'].filter(Boolean).join('\n')
           })});
-          if(appState.intelligence.selected?.id===completedItem.id)closeIntelligenceDetail();
+          if(appState.intelligence.selected?.id===completedItem.id){BppAccountCard.reset();closeIntelligenceDetail();}
           showFlash(result.warning||(defer?'Account card saved and completed. Use Print completed account cards when ready.':'Account card saved and review marked complete. Your print / PDF copy is open.'),result.warning?'warn':'success');
           try{await Promise.all([refreshIntelligenceQueue(),refreshMailingQueue(),...($('view-new-accounts').classList.contains('active')?[NewAccounts.load()]:[])]);}
           catch{showFlash('Review completed. Refresh the queue to see the latest status.','warn');}

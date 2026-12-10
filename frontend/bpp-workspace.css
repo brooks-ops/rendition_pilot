@@ -143,3 +143,17 @@ body { font-size:14px; }
 .returned-research h5 { font-size:16px; margin:0 0 10px; }
 .returned-research pre { white-space:pre-wrap; overflow-wrap:anywhere; font-family:inherit; }
 .returned-research-current,.returned-research-lead { padding:12px; margin:10px 0; border:1px solid var(--line); border-radius:6px; }
+
+/* New-account review follows the order staff use to fill a card. */
+.account-card-step{display:inline-flex;align-items:center;justify-content:center;width:25px;height:25px;border-radius:50%;background:var(--accent,#25493b);color:#fff;margin-right:8px;font-size:13px}
+.account-card-required{font-size:10px;font-weight:400;color:var(--muted,#66716b);margin-left:5px}
+.account-card-section h5,.account-card-valuation h5{margin:12px 0;font-size:13px}
+.account-card-addresses{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px}
+.account-card-addresses>div{min-width:0;padding:12px;border:1px solid var(--line);border-radius:8px}
+.account-card-addresses .account-card-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.account-card-addresses [data-card-copy]{font-size:12px;margin:0 0 12px}
+.account-card-valuation{border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:12px}
+.account-card-valuation>.account-card-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.account-card-valuation>details{margin-top:12px;font-size:12px}
+.intel-outcome>summary{cursor:pointer;font-weight:600;padding:12px 0}
+@media(max-width:600px){.account-card-addresses,.account-card-addresses .account-card-grid,.account-card-valuation>.account-card-grid{grid-template-columns:1fr}}

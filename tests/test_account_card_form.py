@@ -129,3 +129,31 @@ def test_member_print_filter_keeps_own_scope(monkeypatch):
     monkeypatch.setattr(main.comptroller_cad_review,'_request',rpc)
     result=main.completed_account_cards(main.CompletedCardsRequest(access_token='test',print_status='printed'))
     assert result['appraisers']==[] and not result['district_wide']
+
+
+@pytest.mark.parametrize('evidence,allowed',[
+ ({},False),
+ ({'lcad_non1111_upload':True},False),
+ ({'lcad_non1111_upload':True,'reference_version':'v','upload_digest':'hash','duplicate_status':'Already Exists'},False),
+ ({'lcad_non1111_upload':True,'reference_version':'v','upload_digest':'hash','duplicate_status':'No Active P Match'},True),
+ ({'lcad_non1111_upload':True,'reference_version':'v','upload_digest':'hash','duplicate_status':'Possible Existing Account'},True),
+])
+def test_individual_1111_output_requires_recorded_workbook_duplicate_check(evidence,allowed):
+    from app.comptroller.account_card_form import review_duplicate_checked
+    assert review_duplicate_checked(evidence) is allowed
+    result=form(make_item(raw={'evidence':evidence}),make_jurisdiction(),SUMMARY)
+    assert result['review_duplicate_checked'] is allowed
+
+
+def test_completed_review_cards_keep_duplicate_check_for_staff_batch_output(monkeypatch):
+    from backend import main
+    from tests.test_backend_intelligence_queue import make_district
+    monkeypatch.setattr(main,'require_bpp_access',lambda token:make_district(role='member'))
+    evidence={'lcad_non1111_upload':True,'reference_version':'v','upload_digest':'hash','duplicate_status':'No Active P Match'}
+    def fetch(method,table,params):
+        assert 'evidence' in params['select']
+        assert params['district_id']=='eq.district-1' and params['reviewed_by']=='eq.user-1'
+        return [{'id':'reviewed','account_card_draft':{'sic':'1111'},'evidence':evidence}]
+    monkeypatch.setattr(main.comptroller_cad_review,'_request',fetch)
+    result=main.completed_account_cards(main.CompletedCardsRequest(access_token='test'))
+    assert result['cards'][0]['review_duplicate_checked'] is True

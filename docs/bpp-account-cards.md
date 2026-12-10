@@ -97,3 +97,53 @@ access even when sending filter requests directly. Admins can also batch print
 and confirm the team's cards; the confirming admin is retained in the print
 record without changing who completed the review.
 Deploy `20261029_bpp_completed_card_admin.sql` before this API version.
+
+## Simplified appraiser card (December 10, 2026)
+
+The card is now the first working area in new-account reviews. Source evidence,
+CAD-match tools and alternate outcomes remain available below or in expandable
+sections. The primary flow has three sections: verify and edit the pulled
+business/owner, R account, appraiser and mailing details; enter legal, SIC and
+value/method/type; then **Complete & print / PDF**. Contacts, remaining codes,
+permit details and comments remain editable under **Additional details**. Closing
+that section never drops its values. Only unused trailing valuation rows are
+hidden on opening; the form starts with one row and allows up to 20. Populated
+legacy rows, zero amounts and optional appraisal methods are retained.
+
+Completion saves the versioned draft and resolves the existing review before
+requesting the browser print dialog. The saved output retains its print button
+if the dialog is cancelled or automatic printing is unavailable. Choose a printer
+or **Save as PDF**, then confirm actual success in the output window to record
+printed status. Cancelling printing does not assert a successful print. Failed
+saves retain edits; failed completion leaves the saved printable copy available
+and does not open the print dialog automatically. **Save draft** and **Complete —
+print later** still use the existing reservations, audit, completion and batch
+printing endpoints. No schema migration is required.
+
+Individual and completed-batch output now accepts a reviewed SIC 1111 card when
+its server-recorded workbook evidence includes the reference version, file hash
+and a non-exact duplicate result. This fixes the old unconditional SIC 1111
+printing block for delivered review tasks. Cards without that recorded duplicate
+check retain the workbook-check requirement. This is a prior workbook check,
+not a claim that the reference remains current or that a possible match is clear.
+
+Verification: frontend regression tests cover required entries, retained fields,
+print ordering, failure recovery and 1111 checks. A headless-browser synthetic
+card exercise verified two value rows, corrected identity, optional-field
+preservation, read-only completion, print request and a one-page PDF. A physical
+office printer and the appraisers' production sessions require office verification.
+
+### LCAD printed card layout
+
+The LCAD print/PDF renderer follows the supplied LCAD card arrangement retained
+in `app/comptroller/templates/lcad_residential_1111.docx`: district header and
+property/appraiser lines, mailing left and situs right, map/neighborhood/comments
+and property links in the upper left, contact/legal/TUG on the right, remaining
+codes and permits lower left, and the four valuation rows plus total lower right.
+Values come from the saved appraiser card; the template's example $2,500 is
+never copied. More than four populated valuation rows are retained, and long
+content is allowed to grow rather than being clipped. Sales-tax ID and contact
+email are retained alongside the original fields. The retired duplicate permit
+date remains removed. This is an HTML print rendering of the LCAD arrangement;
+the existing 1111 Word batch template and download are unchanged. Other counties
+retain their existing generic card layout and district branding.
