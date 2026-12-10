@@ -1,0 +1,152 @@
+import base64
+from dataclasses import replace
+from unittest.mock import Mock
+import pytest
+from fastapi import HTTPException
+from app import active_p_reference as ref
+from app.comptroller import lcad_review_upload as upload
+from backend import main
+from tests.test_lcad_1111 import excel,card
+from tests.test_lcad_review import inputs
+from tests.test_backend_intelligence_queue import make_district
+
+
+def classify(data,accounts=None,parcels=None):
+    rows,excluded=upload.parse(excel(data));j,_,roster=inputs()
+    return upload.classify(rows,accounts or {},j,parcels or {},roster),excluded
+
+
+def test_file_workflow_classifies_exact_possible_and_new_without_printing():
+    accounts={'P1':{'names':['LEMONS LLC'],'sites':['81 FIRST ST STE 5, LUBBOCK TX 79401']}}
+    rows,excluded=classify([card(SIC='2222'),card(SIC='2222',OP_ADDRESS='81 FIRST ST STE 9'),card(SIC='3333',OPERATING_NAME='NEW BUSINESS',OWNER_NAME='NEW OWNER',OP_ADDRESS='7 TEST ST'),card()],accounts)
+    assert excluded==1
+    assert [r['status'] for r in rows]==['Already Exists',upload.REVIEW,upload.REVIEW]
+    assert rows[1]['duplicate_status']=='Possible Existing Account' and rows[1]['p_accounts']==['P1']
+    assert rows[2]['duplicate_status']=='No Active P Match'
+    assert all(r['status']!='Ready to Print' for r in rows)
+
+
+def test_missing_sic_incomplete_address_and_repeated_rows_are_explicitly_flagged():
+    data={'OPERATING_NAME':'NEW SHOP','OP_ADDRESS':'','OP_CITY':'','OP_STATE':'TX'}
+    rows,_=classify([data,data])
+    assert all(r['batch_duplicate'] and r['sic'] is None and r['status']==upload.REVIEW for r in rows)
+    assert any('incomplete' in w for w in rows[0]['warnings'])
+    assert any('SIC needs review' in w for w in rows[0]['warnings'])
+    with pytest.raises(ValueError,match='No non-1111'):upload.parse(excel([card()]))
+
+
+def test_only_current_linked_parcel_matching_situs_supplies_bp_and_codes():
+    prop={'tax_year':2027,'situs_address_raw':'81 FIRST ST STE 5','situs_city':'LUBBOCK','situs_zip':'79401','tug':'4','neighborhood':'0018CND1','map_id':'M1'}
+    rows,_=classify([card(SIC='2222')],parcels={'R123':prop})
+    assert (rows[0]['bp_code'],rows[0]['appraiser_initials'],rows[0]['target_user_id'])==('BP1','JPS','james')
+    assert rows[0]['map_id']=='M1'
+    for change in [{'tax_year':2026},{'situs_address_raw':'900 OTHER ST'},{'situs_address_raw':'81 FIRST ST STE 9'},{'situs_city':'DALLAS'}]:
+        rows,_=classify([card(SIC='2222',Appraiser='BP4')],parcels={'R123':{**prop,**change}})
+        assert rows[0]['bp_code'] is None and rows[0]['tug'] is None
+
+
+def test_check_scopes_reads_preserves_reference_and_rejects_stale_snapshot(monkeypatch):
+    context=replace(make_district(),district_id=ref.LCAD_ID,user_id='fdf2ea0d-8a01-4d54-a325-878eddc694bc');j,_,roster=inputs()
+    monkeypatch.setattr(upload.lcad_review,'get_jurisdiction_by_district_id',lambda _:j)
+    monkeypatch.setattr(ref,'for_1111',lambda *a,**k:{'version':'v1','accounts':{},'metrics':{'accounts':10}})
+    monkeypatch.setattr(ref,'is_current',lambda *a:True)
+    monkeypatch.setattr(upload.bpp_assignments,'eligible_roster',lambda _:roster)
+    calls=[]
+    def request(method,table,params):
+        calls.append((method,table,params));return []
+    monkeypatch.setattr(upload.lcad_review,'_request',request)
+    data=upload.check(context,excel([card(SIC='2222')]))
+    assert data['counts']=={upload.REVIEW:1} and 'data' not in data['rows'][0]
+    assert all(m=='GET' and p['jurisdiction_id']=='eq.'+j.id and p['tax_year']=='eq.2027' for m,t,p in calls)
+    monkeypatch.setattr(ref,'is_current',lambda *a:False)
+    with pytest.raises(ValueError,match='changed'):upload.check(context,excel([card(SIC='2222')]))
+    with pytest.raises(ValueError,match='LCAD'):upload.check(replace(context,district_id='other'),b'')
+
+
+def test_ambiguous_duplicate_r_parcels_are_not_silently_overwritten(monkeypatch):
+    context=replace(make_district(),district_id=ref.LCAD_ID,user_id='fdf2ea0d-8a01-4d54-a325-878eddc694bc');j,_,roster=inputs()
+    monkeypatch.setattr(upload.lcad_review,'get_jurisdiction_by_district_id',lambda _:j)
+    monkeypatch.setattr(ref,'for_1111',lambda *a,**k:{'version':'v','accounts':{}})
+    monkeypatch.setattr(ref,'is_current',lambda *a:True)
+    monkeypatch.setattr(upload.bpp_assignments,'eligible_roster',lambda _:roster)
+    prop={'real_account_number':'R123','tax_year':2027,'situs_address_raw':'81 FIRST ST STE 5','situs_city':'LUBBOCK','situs_zip':'79401','tug':'4','neighborhood':'0018','map_id':'M'}
+    monkeypatch.setattr(upload.lcad_review,'_request',lambda *a,**k:[prop,prop])
+    result=upload.check(context,excel([card(SIC='2222')]))
+    assert result['rows'][0]['bp_code'] is None
+
+
+def test_upload_endpoint_validates_auth_encoding_and_count_without_writes(monkeypatch):
+    context=replace(make_district(),district_id=ref.LCAD_ID,user_id='fdf2ea0d-8a01-4d54-a325-878eddc694bc')
+    monkeypatch.setattr(main,'require_bpp_access',lambda _:context)
+    check=Mock(return_value={'rows':[]});monkeypatch.setattr(upload,'check',check)
+    main.lcad_review_upload_check(main.Lcad1111Request(access_token='x',file_base64=base64.b64encode(b'workbook').decode()))
+    check.assert_called_once_with(context,b'workbook')
+    with pytest.raises(HTTPException) as error:main.lcad_review_upload_check(main.Lcad1111Request(access_token='x',file_base64='!!invalid!!'))
+    assert error.value.status_code==400
+    monkeypatch.setattr(main,'require_bpp_access',lambda _:replace(context,district_id='foreign'))
+    with pytest.raises(HTTPException) as denied:main.lcad_review_upload_check(main.Lcad1111Request(access_token='x',file_base64='eA=='))
+    assert denied.value.status_code==403
+
+
+def test_only_brooks_can_run_either_workbook_tool_even_if_another_user_is_admin(monkeypatch):
+    from app.comptroller.lcad_access import OWNER_USER_ID
+    owner=replace(make_district(),district_id=ref.LCAD_ID,user_id=OWNER_USER_ID)
+    for context in [replace(owner,user_id=str(__import__('uuid').uuid4())),replace(owner,role='member'),replace(owner,district_id='foreign')]:
+        monkeypatch.setattr(main,'require_bpp_access',lambda _,ctx=context:ctx)
+        for call in [lambda:main.lcad_review_upload_check(main.Lcad1111Request(access_token='x')),lambda:main.lcad_1111_workspace('status',main.Lcad1111Request(access_token='x'))]:
+            with pytest.raises(HTTPException) as denied:call()
+            assert denied.value.status_code==403
+
+
+def test_dispatch_rechecks_file_and_reference_and_routes_only_eligible_rows(monkeypatch):
+    from app.comptroller.lcad_access import OWNER_USER_ID
+    context=replace(make_district(),district_id=ref.LCAD_ID,user_id=OWNER_USER_ID)
+    j,_,_=inputs()
+    base=dict(property_id='prop',target_user_id='james',status=upload.REVIEW,business_name='New Business',owner_name='Owner',data=card(SIC='2222'),
+        r_account='R123',tug='4',map_id='M1',neighborhood='0018',bp_code='BP1',appraiser_initials='JPS',sheet='Review',row=2,duplicate_status='No Active P Match',p_accounts=[],warnings=[])
+    prepared={'reference':{'version':'v1'},'upload_digest':'hash','rows':[base,{**base,'status':'Already Exists'},{**base,'target_user_id':None},{**base,'row':5}]}
+    monkeypatch.setattr(upload,'check',lambda *a,**k:prepared)
+    monkeypatch.setattr(upload.lcad_review,'get_jurisdiction_by_district_id',lambda _:j)
+    calls=[]
+    def request(method,table,**kwargs):
+        calls.append((method,table,kwargs));return [] if method=='GET' else {'created':1,'assigned':1}
+    monkeypatch.setattr(upload.lcad_review,'_request',request)
+    with pytest.raises(ValueError,match='changed'):upload.dispatch(context,b'x',reference_version='old',upload_digest='hash')
+    assert not calls
+    result=upload.dispatch(context,b'x',reference_version='v1',upload_digest='hash')
+    assert result['counts']=={'held_duplicates':1,'needs_assignment_review':1,'repeated_rows_skipped':1,'created':1,'assigned':1}
+    planned=calls[-1][2]['payload']['p_rows'];assert len(planned)==1 and planned[0]['target']=='james'
+    defaults=planned[0]['evidence']['card_defaults']
+    assert all(k not in defaults for k in ['sic','legal_description','segments'])
+    assert defaults['appraiser']=='JPS' and defaults['property_link']=='R123'
+
+
+def test_uploaded_card_prefills_source_facts_but_appraisal_decisions_are_manual_and_saved_edits_win():
+    from app.comptroller.account_card_form import form,require_appraiser_completion
+    from app.comptroller.new_account_enrichment import NewAccountEnrichmentError
+    from tests.test_lcad_review import item
+    j,_,_=inputs();summary={'appraiser':{},'personal_property_accounts':[],'exceptions':[]}
+    i=item(raw={'evidence':{'lcad_non1111_upload':True,'card_defaults':{'business_name':'Uploaded Shop','mailing_address':'PO BOX 10','appraiser':'JPS','sic':'9999','legal_description':'Do not import'}}})
+    data=form(i,j,summary)
+    assert data['appraiser_entry_required'] and data['data']['business_name']=='Uploaded Shop'
+    assert data['data']['mailing_address']=='PO BOX 10'
+    assert data['data']['sic']==data['data']['legal_description']==''
+    assert all(not any(s.values()) for s in data['data']['segments'])
+    with pytest.raises(NewAccountEnrichmentError,match='SIC'):require_appraiser_completion(i)
+    draft={'sic':'2222','legal_description':'Appraiser legal','segments':[{'flat_value':'0','valuation_method':'Cost','type_code':'BPP','appraisal_method':''}]}
+    saved=replace(i,raw={**i.raw,'account_card_draft':draft})
+    require_appraiser_completion(saved)
+    assert form(saved,j,summary)['data']['sic']=='2222'
+
+
+def test_missing_link_can_resolve_from_unique_current_situs_without_trusting_uploaded_bp(monkeypatch):
+    from app.comptroller.lcad_access import OWNER_USER_ID
+    context=replace(make_district(),district_id=ref.LCAD_ID,user_id=OWNER_USER_ID);j,_,roster=inputs()
+    monkeypatch.setattr(upload.lcad_review,'get_jurisdiction_by_district_id',lambda _:j)
+    monkeypatch.setattr(ref,'for_1111',lambda *a,**k:{'version':'v','accounts':{}})
+    monkeypatch.setattr(ref,'is_current',lambda *a:True)
+    monkeypatch.setattr(upload.bpp_assignments,'eligible_roster',lambda _:roster)
+    prop={'id':'prop','real_account_number':'R123','tax_year':2027,'situs_address_raw':'81 FIRST ST STE 5','situs_city':'LUBBOCK','situs_zip':'79401','tug':'4','neighborhood':'0018','map_id':'M'}
+    monkeypatch.setattr(upload.lcad_review,'_request',lambda *a,**k:[prop])
+    result=upload.check(context,excel([card(SIC='2222',LINK_='',Appraiser='BP4')]))
+    assert result['rows'][0]['r_account']=='R123' and result['rows'][0]['bp_code']=='BP1'

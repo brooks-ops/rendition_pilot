@@ -14,3 +14,6 @@ write_test.txt
 commercial-data/
 *.sqlite3
 *.sqlite3-*
+
+# Supabase CLI local cache
+supabase/.temp/

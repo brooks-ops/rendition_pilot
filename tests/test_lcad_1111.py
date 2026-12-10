@@ -62,7 +62,7 @@ class Lcad1111Test(TestCase):
 
     def test_shared_reference_route_and_print_gate(self):
         from app import active_p_reference as ref
-        district = DistrictContext(ref.LCAD_ID, 'lubbock-cad', 'LCAD', 'admin@example.test', str(uuid4()), role='admin')
+        district = DistrictContext(ref.LCAD_ID, 'lubbock-cad', 'LCAD', 'admin@example.test', 'fdf2ea0d-8a01-4d54-a325-878eddc694bc', role='admin')
         version = str(uuid4())
         source = input_row()
         batch = {'id':version,'filename':'active.xlsx','created_at':'2026-12-10T17:00:00Z',

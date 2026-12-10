@@ -2609,6 +2609,13 @@ def intelligence_cad_decision(request: CadDecisionRequest):
 
 
 
+def _lcad_import_context(token):
+    from app.comptroller.lcad_access import can_import
+    district=require_bpp_access(token)
+    if not can_import(district):raise HTTPException(403,'Only Brooks can run LCAD workbook imports.')
+    return district
+
+
 @app.post('/api/admin/intelligence/lcad-review/{action}')
 def lcad_review_workspace(action: Literal['list','assign','status'], request: ComptrollerStatusRequest, background_tasks: BackgroundTasks):
     from app.comptroller import lcad_review
@@ -2616,7 +2623,7 @@ def lcad_review_workspace(action: Literal['list','assign','status'], request: Co
     try:
         if action=='list':
             return lcad_review.prepare(district)
-        if district.role!='admin':raise HTTPException(403,'Only an LCAD admin can run BP assignments.')
+        district=_lcad_import_context(request.access_token)
         if action=='status':return {'run':lcad_review.latest_run(district)}
         run,created=lcad_review.start_run(district)
         if created:background_tasks.add_task(lcad_review.assign_run,district,run['id'])
@@ -2628,6 +2635,7 @@ def lcad_review_workspace(action: Literal['list','assign','status'], request: Co
 
 
 class Lcad1111Request(ComptrollerStatusRequest):
+    filename: str | None = None
     file_base64: str | None = None
     source_as_of: date | None = None
     reference_version: UUID | None = None
@@ -2635,12 +2643,29 @@ class Lcad1111Request(ComptrollerStatusRequest):
     sample: bool = False
 
 
+@app.post('/api/admin/intelligence/lcad-review-upload/{action}')
+def lcad_review_upload_check(request: Lcad1111Request, action: Literal['check','send']='check'):
+    from app.comptroller import lcad_review_upload
+    district=_lcad_import_context(request.access_token)
+    try:
+        if not request.file_base64 or len(request.file_base64)>((32*1024*1024+2)//3)*4:
+            raise ValueError('Choose an Excel workbook up to 32 MB.')
+        try:content=base64.b64decode(request.file_base64,validate=True)
+        except (ValueError,base64.binascii.Error) as exc:raise ValueError('The uploaded Excel file could not be read.') from exc
+        if action=='send':
+            return lcad_review_upload.dispatch(district,content,reference_version=request.reference_version,upload_digest=request.upload_digest,filename=request.filename or 'review.xlsx')
+        return lcad_review_upload.check(district,content)
+    except ValueError as exc:raise HTTPException(400,str(exc)) from exc
+    except (ComptrollerServiceError,requests.RequestException) as exc:
+        raise HTTPException(503,'The active reference or parcel data is unavailable. Retry the workbook check.') from exc
+
+
 @app.post("/api/admin/intelligence/lcad-1111/{action}")
 def lcad_1111_workspace(action: Literal['status', 'preview', 'apply', 'check', 'print'], request: Lcad1111Request):
     from app import active_p_reference
     from app.comptroller import lcad_1111
 
-    district = require_bpp_access(request.access_token)
+    district = _lcad_import_context(request.access_token)
     if district.district_id != active_p_reference.LCAD_ID:
         raise HTTPException(403, 'This workspace is available only to LCAD.')
     if action in {'preview', 'apply'}:
@@ -2870,6 +2895,10 @@ def intelligence_investigate(request: IntelligenceInvestigateRequest) -> dict[st
 def intelligence_resolve(request: IntelligenceResolveRequest) -> dict[str, Any]:
     district = require_bpp_access(request.access_token)
     original = _require_own_district_item(district, request.source_table, request.item_id)
+    if request.resolution=='NEW_ACCOUNT_NEEDED':
+        from app.comptroller.account_card_form import require_appraiser_completion
+        try:require_appraiser_completion(original)
+        except comptroller_new_account_enrichment.NewAccountEnrichmentError as exc:raise HTTPException(400,str(exc)) from exc
     if original.signal_type=="county_clerk_dba" and request.resolution in ("BUSINESS_CLOSED","NEW_ACCOUNT_NEEDED") and len((request.resolution_notes or '').strip())<20:
         raise HTTPException(400,'Record independently verified evidence in the notes. A DBA filing or abandonment alone does not prove opening or closure.')
     _claim_bpp_work(district,original)

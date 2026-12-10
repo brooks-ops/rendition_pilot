@@ -688,7 +688,16 @@
         <section class="card">
           <h3>BPP Intelligence Queue</h3><div class="button-row" style="margin-bottom:12px"><button id="cad-open-import" type="button">Import accounts</button><span class="subtle">Upload or refresh your county’s BPP account export.</span></div>
       <details id="lcad-review-panel" hidden class="card bpp-data-tools" style="margin-bottom:16px;">
-        <summary><strong>Non-1111 appraiser review</strong></summary>
+        <summary><strong>Non-1111 account check and appraiser review</strong></summary>
+        <p>1. Upload your non-1111 Excel workbook. 2. Check it against active P accounts. 3. Review duplicates and the businesses needing appraiser review.</p>
+        <p class="subtle">Uses the same active P-account list as the 1111 tool. Same workbook columns: OWNER_NAME, OPERATING_NAME, OP_ADDRESS, OP_CITY, OP_STATE, OP_ZIP, SIC and LINK_. Linked parcels supply verified TUG, map, neighborhood and BP suggestions. Missing SIC and uncertain matches stay flagged for review.</p>
+        <div class="field"><label for="lcad-review-upload-file">Non-1111 review workbook</label><input id="lcad-review-upload-file" type="file" accept=".xlsx"></div>
+        <div class="button-row"><button id="lcad-review-upload-check" type="button">Check for existing P accounts</button><button id="lcad-review-upload-send" type="button" hidden disabled>Send review accounts to BP appraisers</button><button id="lcad-review-upload-download" type="button" class="secondary" disabled>Download checked results for Excel</button></div>
+        <p id="lcad-review-upload-status" role="status"></p><p id="lcad-review-upload-send-status" role="status"></p>
+        <div class="field"><label for="lcad-review-upload-filter">Workbook results</label><select id="lcad-review-upload-filter"><option value="all">All checked rows</option><option value="duplicates">Duplicates — already exists</option><option value="review">Needs appraiser review</option></select></div>
+        <p class="subtle">Check first, then send eligible review accounts to their BP appraisers’ BPP Intelligence queues. Strong duplicates are held. Rows missing a reliable BP assignment remain here for admin review. Existing started or completed work is preserved. No CRS accounts are changed.</p>
+        <div id="lcad-review-upload-results" class="queue-table-wrap" style="overflow:auto;max-height:500px"></div>
+        <details><summary>Existing assigned BPP queue reviews</summary>
         <section class="card">
           <p class="subtle">Open new-business items from BPP Intelligence, checked against the shared active P-account list. Unknown SIC stays labeled for review; NAICS is shown separately. No accounts are created or changed in CRS.</p>
           <div class="button-row"><button id="lcad-review-refresh" type="button">Refresh review</button><button id="lcad-review-assign" type="button" class="secondary hidden">Assign reviews by BP code</button></div>
@@ -697,6 +706,7 @@
           <div class="field"><label for="lcad-review-filter">Show</label><select id="lcad-review-filter"><option value="review">For appraiser review</option><option value="existing">Strong existing P matches (held)</option><option value="all">All reviewed leads</option></select></div>
           <div id="lcad-review-results" class="queue-table-wrap"></div>
         </section>
+        </details>
       </details>
           <details id="lcad-1111-panel" hidden open class="card bpp-data-tools" style="margin-bottom:16px;">
             <summary><strong>LCAD Residential 1111 cards</strong></summary>
@@ -1026,8 +1036,9 @@
   </div>
 
   <script src="/frontend/auth-session.js?v=20261029-security1"></script>
-  <script src="/frontend/bpp-account-card.js"></script>
+  <script src="/frontend/bpp-account-card.js?v=20261210-appraiser-fields"></script>
   <script src="/frontend/lcad-review.js?v=20261210-review1"></script>
+  <script src="/frontend/lcad-review-upload.js?v=20261210-upload2"></script>
   <script src="/frontend/lcad-1111.js?v=20261210-nested3"></script>
   <script src="/frontend/returned-mail.js?v=20261109research2"></script>
   <script>
@@ -1228,11 +1239,16 @@
         (appState.auth?.district?.role === "admin" || appState.auth?.district?.workspace_access?.bpp === true);
     }
 
+    function canRunLcadImports() {
+      return canUseBpp() && appState.auth?.district?.district_id==='eaf6d75a-6225-4a34-9d32-f372888c0470' && appState.auth?.district?.role==='admin' && appState.auth?.user?.id==='fdf2ea0d-8a01-4d54-a325-878eddc694bc';
+    }
+
     function renderAuthState() {
       const mustChange = !!appState.auth?.district?.must_change_password;
       const authed = !!(appState.auth && appState.auth.access_token && appState.auth.district) && !mustChange;
-      Lcad1111.session(RenditionSession.identity(), authed && canUseBpp() && appState.auth.district.district_id === "eaf6d75a-6225-4a34-9d32-f372888c0470");
-      $('lcad-review-panel').hidden = !(authed && canUseBpp() && appState.auth.district.district_id === 'eaf6d75a-6225-4a34-9d32-f372888c0470');
+      Lcad1111.session(RenditionSession.identity(), authed && canRunLcadImports());
+      $('lcad-review-panel').hidden = !(authed && canRunLcadImports());
+      LcadReviewUpload.session(RenditionSession.identity(),authed && canRunLcadImports());
       LcadReview.session(RenditionSession.identity(),authed && canUseBpp() && appState.auth.district.district_id === 'eaf6d75a-6225-4a34-9d32-f372888c0470');
       $("auth-invitation").classList.toggle("hidden", !mustChange);
       if (!appState.auth) {
@@ -2437,8 +2453,9 @@
     function cadHtml(value) { return formatText(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;"); }
     const cadUi = { offset: 0, search: null, upload: null, mapping: null, validMapping: null, busy: false, healthLoading: false };
     const cadApi = (path, payload = {}) => fetchJson(`/api/admin/intelligence/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ access_token: appState.auth.access_token, ...payload }) });
+    LcadReviewUpload.configure({api:cadApi,read:toBase64,download:downloadBlob,escape:cadHtml,identity:()=>RenditionSession.identity(),isAdmin:canRunLcadImports,onSent:async()=>{await refreshIntelligenceQueue();await LcadReview.load();}});
     LcadReview.configure({api:cadApi,escape:cadHtml,identity:()=>RenditionSession.identity(),
-      isAdmin:()=>appState.auth?.district?.role==='admin',
+      isAdmin:canRunLcadImports,
       onItems:items=>{appState.lcadReviewItems=items;},
       open:async id=>{
         const result=await cadApi('item',{source_table:'bpp_intelligence_items',item_id:id});

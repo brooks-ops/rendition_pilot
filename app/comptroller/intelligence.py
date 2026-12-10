@@ -34,6 +34,7 @@ SOURCE_TABLE_CLOSURE_REVIEW = "comptroller_closure_reviews"
 # second source (e.g. a county DBA/assumed-name filing feed) is a one-line
 # addition here, not a UI change.
 SOURCE_LABELS: dict[str, str] = {
+    "lcad_non1111_workbook": "LCAD non-1111 workbook",
     "returned_mail_scan": "Returned-mail scan",
     "tx_comptroller_open_data": "Texas Comptroller (Sales Tax)",
     "crs_comptroller_mailing_comparison": "CRS / Texas Comptroller mailing comparison",

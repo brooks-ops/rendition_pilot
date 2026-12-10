@@ -74,6 +74,12 @@ def form(item,jurisdiction,summary):
             neighborhood=review.get('neighborhood') or '',property_link=review.get('r_account') or '',
             link_reason=review.get('assignment_reason') or '',sic=review.get('sic') or '',
             tax_year='2027',new_value_year='2027')
+    workbook_review=bool((item.raw.get('evidence') or {}).get('lcad_non1111_upload'))
+    if workbook_review:
+        defaults=(item.raw.get('evidence') or {}).get('card_defaults') or {}
+        # Source facts are defaults only. These five appraisal decisions are never imported.
+        data.update({k:str(v or '') for k,v in defaults.items() if k in FIELDS and k not in ({'sic','legal_description'} | ({'appraiser','appraiser_code','section','tug','map_id','neighborhood','property_link'} if review else set()))})
+        data.update(sic='',legal_description='')
     data['segments']=[{key:'' for key in SEGMENT_FIELDS} for _ in range(4)]
     saved=item.raw.get('account_card_draft')
     if saved:
@@ -84,4 +90,19 @@ def form(item,jurisdiction,summary):
             'title':'Personal property field review worksheet','sections':[{'title':title,'fields':[{'name':n,'label':label,'type':kind} for n,label,kind in fields]} for title,fields in SECTIONS],
             'data':data,'total_value':total(data),'version':item.raw.get('account_card_version',0),
             'saved_at':item.raw.get('account_card_saved_at'),'saved_by':item.raw.get('account_card_saved_by'),
+            'appraiser_entry_required':workbook_review,
             'existing_accounts':summary.get('personal_property_accounts',[]),'checks':summary.get('exceptions',[])}
+
+
+def require_appraiser_completion(item):
+    if not (item.raw.get('evidence') or {}).get('lcad_non1111_upload'):return
+    data=item.raw.get('account_card_draft') or {}
+    missing=[]
+    if not str(data.get('legal_description') or '').strip():missing.append('legal description')
+    if not str(data.get('sic') or '').strip():missing.append('SIC')
+    segments=[r for r in data.get('segments',[]) if any(str(v).strip() for v in r.values())]
+    if not segments:missing.extend(['value','valuation method','type code'])
+    else:
+        for field,label in [('flat_value','value'),('valuation_method','valuation method'),('type_code','type code')]:
+            if any(not str(r.get(field) or '').strip() for r in segments):missing.append(label)
+    if missing:raise NewAccountEnrichmentError('Before completing new account review, enter '+', '.join(missing)+'. Save a draft to continue later.')
