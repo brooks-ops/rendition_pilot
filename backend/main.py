@@ -2608,6 +2608,93 @@ def intelligence_cad_decision(request: CadDecisionRequest):
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+
+class Lcad1111Request(ComptrollerStatusRequest):
+    file_base64: str | None = None
+    source_as_of: date | None = None
+    reference_version: UUID | None = None
+    upload_digest: str | None = None
+    sample: bool = False
+
+
+@app.post("/api/admin/intelligence/lcad-1111/{action}")
+def lcad_1111_workspace(action: Literal['status', 'preview', 'apply', 'check', 'print'], request: Lcad1111Request):
+    from uuid import uuid4
+    from app.comptroller import lcad_1111
+
+    district = require_bpp_access(request.access_token)
+    if district.district_slug != 'lubbock-cad':
+        raise HTTPException(403, 'This workspace is available only to LCAD.')
+    if action in {'preview', 'apply'} and (district.role != 'admin' or not district.user_id):
+        raise HTTPException(403, 'Only an LCAD district admin can refresh active P accounts.')
+
+    table = 'lcad_1111_p_account_reference'
+    params = {'district_id': f'eq.{district.district_id}'}
+    try:
+        columns = 'version,source_as_of,imported_at,metrics'
+        if action in {'check', 'print'}:
+            columns += ',accounts'
+        records = comptroller_cad_review._request('GET', table, params={**params, 'select': columns})
+        current = records[0] if records else {}
+        reference = {k: v for k, v in current.items() if k != 'accounts'}
+        if action == 'status':
+            return {'reference': reference or None, 'can_refresh': district.role == 'admin'}
+        if not request.file_base64 or len(request.file_base64) > ((32 * 1024 * 1024 + 2) // 3) * 4:
+            raise ValueError('Choose an Excel file up to 32 MB.')
+        try:
+            content = base64.b64decode(request.file_base64, validate=True)
+        except (ValueError, base64.binascii.Error) as exc:
+            raise ValueError('The uploaded Excel file could not be read.') from exc
+        if action in {'preview', 'apply'}:
+            if request.source_as_of is None or request.source_as_of > datetime.now(ZoneInfo('America/Chicago')).date():
+                raise ValueError('Enter the export as-of date, today or earlier.')
+            accounts, metrics = lcad_1111.parse_snapshot(content)
+            digest = lcad_1111.upload_digest(content)
+            if action == 'preview':
+                return {'metrics': metrics, 'reference': reference, 'upload_digest': digest}
+            expected = str(request.reference_version) if request.reference_version else None
+            if digest != request.upload_digest or expected != current.get('version'):
+                raise HTTPException(409, 'The file or active reference changed. Preview the export again.')
+            if current and request.source_as_of.isoformat() < current['source_as_of']:
+                raise ValueError('This export predates the current active list.')
+            payload = {
+                'tax_year': lcad_1111.YEAR, 'source_as_of': request.source_as_of.isoformat(),
+                'imported_at': datetime.now(timezone.utc).isoformat(), 'imported_by': district.user_id,
+                'version': str(uuid4()), 'metrics': metrics, 'accounts': accounts,
+            }
+            if current:
+                updated = comptroller_cad_review._request('PATCH', table,
+                    params={**params, 'version': f'eq.{expected}'}, payload=payload)
+            else:
+                updated = comptroller_cad_review._request('POST', table,
+                    payload={**payload, 'district_id': district.district_id})
+            if not updated:
+                raise HTTPException(409, 'The reference changed. Preview the export again.')
+            return {'reference': {k: v for k, v in updated[0].items() if k != 'accounts'}}
+        if not current:
+            raise ValueError('Refresh active P accounts before checking a batch.')
+        digest = lcad_1111.upload_digest(content)
+        if action == 'print' and (str(request.reference_version) != current['version'] or digest != request.upload_digest):
+            raise HTTPException(409, 'The workbook or active reference changed. Check the batch again before printing.')
+        results = lcad_1111.check_batch(content, current['accounts'])
+        if action == 'check':
+            return {'reference': reference, 'upload_digest': digest,
+                    'rows': [{k: v for k, v in row.items() if k != 'data'} for row in results]}
+        ready = [row['data'] for row in results if row['status'] == lcad_1111.READY]
+        document = lcad_1111.render_cards(ready[:1] if request.sample else ready, sample=request.sample)
+        still_current = comptroller_cad_review._request('GET', table, params={
+            **params, 'select': 'version', 'version': f"eq.{current['version']}",
+        })
+        if not still_current:
+            raise HTTPException(409, 'The reference changed. Check the batch again before printing.')
+        return {'document_base64': base64.b64encode(document).decode('ascii'),
+                'count': min(len(ready), 1) if request.sample else len(ready)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except (ComptrollerServiceError, requests.RequestException) as exc:
+        raise HTTPException(503, 'The LCAD account reference could not be read or refreshed. Try again.') from exc
+
+
 @app.post("/api/admin/intelligence/cad-health")
 def intelligence_cad_health(request: ComptrollerStatusRequest):
     district = require_bpp_access(request.access_token)
@@ -2831,6 +2918,7 @@ def completed_account_cards(request: CompletedCardsRequest) -> dict[str, Any]:
         data=validate({k:v for k,v in row['account_card_draft'].items() if k!='additional_permit_date'})
         cards.append({'id':row['id'],'business_name':data.get('business_name') or row.get('business_name'),
             'completed_at':row.get('reviewed_at'),'district_name':district.district_name,'appraiser_id':row.get('reviewed_by'),
+            'profile':'lcad' if district.district_slug=='lubbock-cad' else 'county',
             'appraiser_label':next((a['label'] for a in appraisers if a['id']==row.get('reviewed_by')),None),
             'saved_at':row.get('account_card_saved_at'),'version':row.get('account_card_version'),
             'printed_at':row.get('printed_at') or next((p['printed_at'] for p in row.get('bpp_account_card_prints',[]) if p['version']==row.get('account_card_version')),None),
