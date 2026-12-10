@@ -573,9 +573,23 @@ def _to_float(value: Any) -> float:
 def _decode_pdf(file_base64: str) -> bytes:
     try:
         encoded = file_base64.split(",", 1)[-1]
-        return base64.b64decode(encoded)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid PDF payload: {exc}") from exc
+        decoded=base64.b64decode(encoded,validate=True)
+    except (ValueError,TypeError) as exc:
+        raise HTTPException(400,'The PDF upload could not be read. Choose the PDF again.') from exc
+    if not decoded or b'%PDF-' not in decoded[:1024]:
+        raise HTTPException(400,'Upload a valid PDF document, not an image or an empty file.')
+    return decoded
+
+
+def validate_review_pdf(file_bytes):
+    import fitz
+    try:
+        with fitz.open(stream=file_bytes,filetype='pdf') as doc:
+            if doc.needs_pass:raise HTTPException(400,'This PDF is password protected. Upload an unlocked copy.')
+            if not doc.page_count:raise HTTPException(400,'The PDF contains no pages.')
+            if doc.page_count>40:raise HTTPException(413,'Renditions are limited to 40 pages. Split this document before uploading.')
+    except (ValueError,RuntimeError) as exc:
+        raise HTTPException(400,'This PDF is damaged or unreadable. Export a fresh PDF and try again.') from exc
 
 
 def _encode_bytes(payload: bytes) -> str:
@@ -629,6 +643,7 @@ async def enforce_bpp_workspace(request,call_next):
             if not token:raise HTTPException(401,'Sign in required.')
             district=await run_in_threadpool(get_authenticated_district_context,token)
             await run_in_threadpool(require_access,district,'bpp')
+            request.state.bpp_district=district
             if path.startswith(('/api/cad-profile/','/api/cad-schedules/')):
                 identifier=path.rsplit('/',1)[-1]
                 if request.method == 'GET':
@@ -2084,6 +2099,7 @@ def review_run(request: ReviewRunRequest) -> dict[str, Any]:
     from app.cli import build_cli_summary
 
     file_bytes = _decode_pdf(request.file_base64)
+    validate_review_pdf(file_bytes)
     manual_override = to_jsonable(request.manual_override.model_dump()) if request.manual_override else None
     result = run_pipeline_from_upload(
         request.file_name,
@@ -2114,17 +2130,21 @@ def calculate(request: CalculateRequest) -> dict[str, Any]:
 
 
 @app.post("/api/review/lock")
-def review_lock(request: LockReviewRequest) -> dict[str, Any]:
+def review_lock(request: LockReviewRequest, http_request: Request = None) -> dict[str, Any]:
     decision_code = str(request.decision or "accepted").strip().lower()
     final_value = request.final_value
     if final_value is None and is_zero_value_decision(decision_code):
         final_value = 0.0
-    if final_value is None:
-        raise HTTPException(status_code=400, detail="Enter a valid final value before locking.")
+    if final_value is None or not math.isfinite(final_value) or final_value<0:
+        raise HTTPException(status_code=400, detail="Enter a finite, non-negative final value before locking.")
     if not request.appraiser_initials.strip():
         raise HTTPException(status_code=400, detail="Enter appraiser initials before locking.")
     if not request.account_number.strip():
         raise HTTPException(status_code=400, detail="Enter the appraisal district account / P# before locking.")
+    district=getattr(getattr(http_request,'state',None),'bpp_district',None)
+    if district is None and request.access_token:
+        try:district=get_authenticated_district_context(request.access_token)
+        except HTTPException:pass
     record = build_final_review_record(
         file_name=request.file_name,
         result=request.result,
@@ -2134,16 +2154,15 @@ def review_lock(request: LockReviewRequest) -> dict[str, Any]:
         appraiser_initials=request.appraiser_initials.strip().upper(),
         account_number=request.account_number.strip().upper(),
         decision=decision_code,
-        district_context=request.district_context,
+        district_context={key:getattr(district,key,None) for key in ("district_id","district_slug","district_name","email","user_id","role")} if district else request.district_context,
     )
     record["saved_calculators"] = request.saved_calculators
     record["calculated_total_value"] = calculate_combined_total(request.saved_calculators)
 
     persisted = False
-    if request.access_token:
+    persistence_warning=None
+    if district:
         try:
-            district = get_authenticated_district_context(request.access_token)
-            user = get_supabase_user(request.access_token)
             persist_locked_review(
                 district_id=district.district_id,
                 file_name=request.file_name,
@@ -2151,20 +2170,20 @@ def review_lock(request: LockReviewRequest) -> dict[str, Any]:
                 account_number=record["account_number"],
                 final_value=final_value,
                 pipeline_confidence=record.get("pipeline_confidence"),
-                created_by=str(user.get("id") or "").strip() or None,
+                created_by=district.user_id,
             )
             persisted = True
-        except HTTPException:
-            pass  # invalid/expired token -- lock still succeeds, just doesn't persist
-        except (RenditionPersistenceError, ComptrollerServiceError) as exc:
+        except (HTTPException,RenditionPersistenceError, ComptrollerServiceError) as exc:
             # Persistence failure must never block the appraiser from locking
             # a review -- but must not vanish silently either.
-            print(f"[review/lock] persistence failed: {exc}", file=sys.stderr)
+            persistence_warning="The value is locked for PDF download, but the district review record could not be saved. Retry Lock Final Value to save it."
+            print(f"[review/lock] persistence failed: {type(exc).__name__}", file=sys.stderr)
 
     return {
         "final_record": to_jsonable(record),
         "decision_label": get_decision_label(record.get("decision")),
         "persisted": persisted,
+        "persistence_warning":persistence_warning,
     }
 
 

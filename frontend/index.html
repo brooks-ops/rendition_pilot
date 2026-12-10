@@ -1437,6 +1437,8 @@
         stamped: null,
       };
       $("single-file").value = "";
+      $("final-notes").value="";
+      $("single-run").disabled=false;$("single-run").textContent="Run Review";
       $("pdf-file-name").textContent = "";
       $("analysis-body").classList.add("hidden");
       $("analysis-empty").classList.remove("hidden");
@@ -1882,12 +1884,13 @@
     }
 
     function markFinalReviewDirty() {
+      appState.single.reviewVersion=(appState.single.reviewVersion||0)+1;
       appState.single.stamped = null;
       $("saved-status").classList.add("hidden");
       $("next-account").classList.add("hidden");
       if (!appState.single.lockedRecord) return;
       appState.single.lockedRecord = null;
-      $("locked-status").textContent = "Calculator sections changed. Lock the final value again before downloading the stamped rendition.";
+      $("locked-status").textContent = "Review details changed. Lock the final value again before downloading the stamped rendition.";
       $("locked-status").className = "status warn";
       $("locked-status").classList.remove("hidden");
     }
@@ -2227,20 +2230,14 @@
       }
       if (appState.single.running) return;
       appState.single.running = true;
-      const reviewFile = appState.single.file;
+      const reviewState=appState.single;
+      const reviewFile = reviewState.file,reviewOwner=RenditionSession.identity();
+      markFinalReviewDirty();
       $("single-run").disabled = true;
       $("single-run").textContent = "Reading rendition…";
       try {
       hideFlash();
       showFlash("Reading the rendition and checking reported values…", "warn");
-      const previewPromise = fetchJson("/api/pdf/render", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          file_name: appState.single.file.name,
-          file_base64: appState.single.fileBase64
-        })
-      }).catch(() => null);
       const payload = await fetchJson("/api/review/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2252,18 +2249,27 @@
           include_pdf_pages: false
         })
       });
-      if (appState.single.file !== reviewFile) return;
+      if (appState.single!==reviewState||appState.single.file!==reviewFile||RenditionSession.identity()!==reviewOwner)return;
       renderSingleResult(payload);
       showFlash(getRecommendedValue(payload.result) === null ? "Review completed. No reported value detected; appraiser review required." : "Review completed.", "success");
       // PDF images can finish separately; they must not hold up the analysis.
-      previewPromise.then(previewPayload => {
-        if (appState.single.file === reviewFile && appState.single.result === payload.result && previewPayload?.pages) {
+      fetchJson("/api/pdf/render", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          file_name: appState.single.file.name,
+          file_base64: appState.single.fileBase64
+        })
+      }).catch(() => null).then(previewPayload => {
+
+        if (appState.single===reviewState && RenditionSession.identity()===reviewOwner && appState.single.file === reviewFile && appState.single.result === payload.result && previewPayload?.pages) {
           appState.single.pdfPages = previewPayload.pages;
           renderPdfPreview();
         }
       });
       } finally {
-        appState.single.running = false;
+        reviewState.running=false;
+        if(appState.single!==reviewState)return;
         $("single-run").disabled = false;
         $("single-run").textContent = "Run Review";
       }
@@ -3193,7 +3199,77 @@
       };
     }
 
+    async function handleRenditionFile(event){
+        const file=event.target.files[0];if(!file)return;
+        resetSingleState();const state=appState.single;const owner=RenditionSession.identity();
+        if(file.size>18_000_000)return showFlash('Choose a PDF smaller than 18 MB, or split it into smaller files.','error');
+        if(!/\.pdf$/i.test(file.name))return showFlash('Choose a rendition PDF.','error');
+        state.file=file;
+        try{const encoded=await toBase64(file);if(appState.single!==state||RenditionSession.identity()!==owner)return;state.fileBase64=encoded;state.fileBytesUrl=URL.createObjectURL(file);$('pdf-file-name').textContent=`File: ${file.name}`;}
+        catch(error){if(appState.single===state){resetSingleState();showFlash('Could not read this PDF. Choose the file again.','error');}}
+    }
+
+    function reviewLockSnapshot(){const {access_token,district_context,...payload}=buildFinalLockPayload();return JSON.stringify(payload);}
+    async function lockSingleReview(){
+        if (!appState.single.result) return showFlash("Run Review before locking a value.", "error");
+        const state=appState.single;if(state.locking||state.running)return;
+        const snapshot=reviewLockSnapshot(),version=state.reviewVersion||0,owner=RenditionSession.identity();state.locking=true;
+        try {
+          const data = await fetchJson("/api/review/lock", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(buildFinalLockPayload())
+          });
+          if(appState.single!==state||state.running||(state.reviewVersion||0)!==version||reviewLockSnapshot()!==snapshot||RenditionSession.identity()!==owner)return;
+          state.lockedRecord=data.final_record;state.lockedSnapshot=reviewLockSnapshot();
+          $("locked-status").textContent = `Locked ${data.decision_label} for ${data.final_record.account_number} at ${formatMoney(data.final_record.final_value)}.`;
+          $("locked-status").className = data.persistence_warning?"status warn":"status success";
+          if(data.persistence_warning)$("locked-status").textContent+=" "+data.persistence_warning;
+          $("locked-status").classList.remove("hidden");
+          showFlash(data.persistence_warning||"Final value locked. Click Download Stamped Rendition to create the stamped PDF.",data.persistence_warning?"warn":"success");
+        } catch (error) { if(appState.single===state)showFlash(error.message, "error"); }
+        finally {state.locking=false;}
+    }
+    async function downloadSingleReview(){
+        if (!appState.single.lockedRecord) return showFlash("Lock the final value before downloading the stamped rendition.", "error");
+        if (!appState.single.fileBase64 || !appState.single.file) return showFlash("Upload and review a rendition PDF before downloading the stamped rendition.", "error");
+        const state=appState.single;if(state.downloading||state.running||state.locking)return;
+        if(state.lockedSnapshot!==reviewLockSnapshot()){markFinalReviewDirty();return showFlash('Review details changed. Lock the final value again before downloading.','error');}
+        state.downloading=true;const locked=state.lockedRecord,owner=RenditionSession.identity();
+        try {
+          const response = await RenditionSession.fetch(`${API_BASE}/api/review/save`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": "Bearer "+appState.auth.access_token },
+            body: JSON.stringify({
+              file_name: appState.single.file.name,
+              file_base64: appState.single.fileBase64,
+              result: appState.single.result,
+              final_record: appState.single.lockedRecord,
+              district_context: appState.auth?.district || null
+            })
+          });
+          if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}));
+            throw new Error(errorData.detail || errorData.message || "Could not create stamped rendition.");
+          }
+          const disposition = response.headers.get("Content-Disposition") || "";
+          const match = disposition.match(/filename="?([^"]+)"?/i);
+          const fileName = match?.[1] || pdfFileNameFromAccount(appState.single.lockedRecord.account_number, appState.single.file.name);
+          const stampedPdf = await response.blob();
+          if(appState.single!==state||state.lockedRecord!==locked||state.lockedSnapshot!==reviewLockSnapshot()||RenditionSession.identity()!==owner)return;
+          downloadBlob(stampedPdf, fileName);
+          clearReviewDocumentMemory({ clearResult: true });
+          $("saved-status").textContent = "Stamped rendition downloaded. Temporary PDF and review memory cleared from this browser.";
+          $("saved-status").className = "status success";
+          $("saved-status").classList.remove("hidden");
+          $("next-account").classList.remove("hidden");
+          showFlash("Stamped rendition downloaded. Temporary review memory cleared.", "success");
+        } catch (error) { if(appState.single===state)showFlash(error.message, "error"); }
+        finally {state.downloading=false;}
+    }
+
     function applyMarkedDecision(type) {
+      markFinalReviewDirty();
       $("final-decision").value = type;
       $("final-value").value = "0";
       $("final-source").value = type === "closed" ? "closed_account" : "no_assets_reported";
@@ -3216,15 +3292,7 @@
       resetSingleState();
 
       $("single-mode").addEventListener("change", renderSingleDynamicInputs);
-      $("single-file").addEventListener("change", async (event) => {
-        const file = event.target.files[0];
-        if (!file) return;
-        clearReviewDocumentMemory();
-        appState.single.file = file;
-        appState.single.fileBase64 = await toBase64(file);
-        appState.single.fileBytesUrl = URL.createObjectURL(file);
-        $("pdf-file-name").textContent = `File: ${file.name}`;
-      });
+      $("single-file").addEventListener("change",handleRenditionFile);
       $("single-run").addEventListener("click", async () => {
         try { await runSingleReview(); } catch (error) { showFlash(error.message, "error"); }
       });
@@ -3359,53 +3427,9 @@
 
       $("mark-closed").addEventListener("click", () => applyMarkedDecision("closed"));
       $("mark-no-assets").addEventListener("click", () => applyMarkedDecision("no_assets"));
-      $("lock-review").addEventListener("click", async () => {
-        if (!appState.single.result) return showFlash("Run Review before locking a value.", "error");
-        try {
-          const data = await fetchJson("/api/review/lock", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(buildFinalLockPayload())
-          });
-          appState.single.lockedRecord = data.final_record;
-          $("locked-status").textContent = `Locked ${data.decision_label} for ${data.final_record.account_number} at ${formatMoney(data.final_record.final_value)}.`;
-          $("locked-status").className = "status success";
-          $("locked-status").classList.remove("hidden");
-          showFlash("Final value locked. Click Download Stamped Rendition to create the stamped PDF.", "success");
-        } catch (error) { showFlash(error.message, "error"); }
-      });
-      $("save-review").addEventListener("click", async () => {
-        if (!appState.single.lockedRecord) return showFlash("Lock the final value before downloading the stamped rendition.", "error");
-        if (!appState.single.fileBase64 || !appState.single.file) return showFlash("Upload and review a rendition PDF before downloading the stamped rendition.", "error");
-        try {
-          const response = await RenditionSession.fetch(`${API_BASE}/api/review/save`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "Authorization": "Bearer "+appState.auth.access_token },
-            body: JSON.stringify({
-              file_name: appState.single.file.name,
-              file_base64: appState.single.fileBase64,
-              result: appState.single.result,
-              final_record: appState.single.lockedRecord,
-              district_context: appState.auth?.district || null
-            })
-          });
-          if (!response.ok) {
-            const errorData = await response.json().catch(() => ({}));
-            throw new Error(errorData.detail || errorData.message || "Could not create stamped rendition.");
-          }
-          const disposition = response.headers.get("Content-Disposition") || "";
-          const match = disposition.match(/filename="?([^"]+)"?/i);
-          const fileName = match?.[1] || pdfFileNameFromAccount(appState.single.lockedRecord.account_number, appState.single.file.name);
-          const stampedPdf = await response.blob();
-          downloadBlob(stampedPdf, fileName);
-          clearReviewDocumentMemory({ clearResult: true });
-          $("saved-status").textContent = "Stamped rendition downloaded. No rendition PDF, OCR text, review JSON, or completed review was saved.";
-          $("saved-status").className = "status success";
-          $("saved-status").classList.remove("hidden");
-          $("next-account").classList.remove("hidden");
-          showFlash("Stamped rendition downloaded. Temporary review memory cleared.", "success");
-        } catch (error) { showFlash(error.message, "error"); }
-      });
+      ['final-value','final-source','final-notes','final-initials','final-account-number','final-decision'].forEach(id=>$(id).addEventListener('input',markFinalReviewDirty));
+      $("lock-review").addEventListener("click",lockSingleReview);
+      $("save-review").addEventListener("click",downloadSingleReview);
       $("next-account").addEventListener("click", () => {
         resetSingleState();
         scrollToPageTop();
