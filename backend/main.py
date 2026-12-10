@@ -2609,6 +2609,24 @@ def intelligence_cad_decision(request: CadDecisionRequest):
 
 
 
+@app.post('/api/admin/intelligence/lcad-review/{action}')
+def lcad_review_workspace(action: Literal['list','assign','status'], request: ComptrollerStatusRequest, background_tasks: BackgroundTasks):
+    from app.comptroller import lcad_review
+    district=_active_p_context(request.access_token)
+    try:
+        if action=='list':
+            return lcad_review.prepare(district)
+        if district.role!='admin':raise HTTPException(403,'Only an LCAD admin can run BP assignments.')
+        if action=='status':return {'run':lcad_review.latest_run(district)}
+        run,created=lcad_review.start_run(district)
+        if created:background_tasks.add_task(lcad_review.assign_run,district,run['id'])
+        return {'run':run,'started':created}
+    except ValueError as exc:
+        raise HTTPException(400,str(exc)) from exc
+    except (ComptrollerServiceError,requests.RequestException) as exc:
+        raise HTTPException(503,'LCAD review data is unavailable. Reload and retry.') from exc
+
+
 class Lcad1111Request(ComptrollerStatusRequest):
     file_base64: str | None = None
     source_as_of: date | None = None
@@ -2907,6 +2925,18 @@ def intelligence_account_card(request: IntelligenceItemRequest) -> dict[str, Any
     activity_analytics.record_activity(district, 'account_summary_generated', 'business_intelligence', request.source_table, item.id)
     summary=comptroller_new_account_enrichment.account_card_to_dict(card)
     from app.comptroller.account_card_form import form
+    from app.active_p_reference import LCAD_ID
+    if district.district_id==LCAD_ID and item.signal_type=='new_business':
+        from app.comptroller import lcad_review
+        try:
+            prepared=lcad_review.prepare(district,items=[item])
+            if prepared['rows']:
+                review=prepared['rows'][0]
+                summary['lcad_review']=review
+                summary['personal_property_accounts']=sorted(set(summary.get('personal_property_accounts',[]))|set(review['p_accounts']))
+                summary['exceptions']=list(dict.fromkeys(summary.get('exceptions',[])+review['warnings']))
+        except (ValueError,ComptrollerServiceError,requests.RequestException) as exc:
+            raise HTTPException(503,'The active P-account review could not be loaded. Retry before preparing the card.') from exc
     return {"card":to_jsonable({**summary,**form(item,jurisdiction,summary)})}
 
 

@@ -110,7 +110,7 @@ def _name_tokens(names):
     return {tuple(sorted(name.split())) for name in names if len(name.split()) >= 2 and ' AND ' not in name}
 
 
-def check_batch(content, accounts):
+def reference_index(accounts):
     by_street = defaultdict(list)
     by_name = defaultdict(set)
     by_tokens = defaultdict(set)
@@ -125,6 +125,29 @@ def check_batch(content, accounts):
             if address.base_address[:1].isdigit():
                 by_street[address.base_address].append((ref, names, address, city))
 
+    return by_street, by_name, by_tokens
+
+
+def match_existing(index, *, names, address, city):
+    by_street, by_name, by_tokens = index
+    names = _identity(names)
+    tokens = _name_tokens(names)
+    candidates = set().union(*(by_name[name] for name in names), *(by_tokens[key] for key in tokens))
+    exact = set()
+    for ref, existing_names, situs, existing_city in by_street[address.base_address]:
+        zip_conflict = address.zip5 and situs.zip5 and address.zip5 != situs.zip5
+        city_conflict = city and existing_city and city != existing_city
+        if city_conflict and zip_conflict:
+            continue
+        candidates.add(ref)
+        same_location = (city and city == existing_city) or (address.zip5 and address.zip5 == situs.zip5)
+        if (names & existing_names or tokens & _name_tokens(existing_names)) and same_location and not zip_conflict and not city_conflict and address.unit == situs.unit:
+            exact.add(ref)
+    return names, exact, candidates
+
+
+def check_batch(content, accounts):
+    index = reference_index(accounts)
     results = []
     # A workbook with an audit copy of the same data is held as a repeat.
     seen = defaultdict(list)
@@ -135,18 +158,7 @@ def check_batch(content, accounts):
             raise ValueError('Check no more than 5,000 residential cards at a time.')
         address, city = _location(row['OP_ADDRESS'], row['OP_CITY'], row['OP_ZIP'])
         names = _identity((row['OWNER_NAME'], row['OPERATING_NAME']))
-        tokens = _name_tokens(names)
-        candidates = set().union(*(by_name[name] for name in names), *(by_tokens[key] for key in tokens))
-        exact = set()
-        for ref, existing_names, situs, existing_city in by_street[address.base_address]:
-            zip_conflict = address.zip5 and situs.zip5 and address.zip5 != situs.zip5
-            city_conflict = city and existing_city and city != existing_city
-            if city_conflict and zip_conflict:
-                continue
-            candidates.add(ref)
-            same_location = (city and city == existing_city) or (address.zip5 and address.zip5 == situs.zip5)
-            if (names & existing_names or tokens & _name_tokens(existing_names)) and same_location and not zip_conflict and not city_conflict and address.unit == situs.unit:
-                exact.add(ref)
+        names, exact, candidates = match_existing(index,names=(row['OWNER_NAME'],row['OPERATING_NAME']),address=address,city=city)
         reasons = []
         if len(exact) == 1:
             status = EXISTS

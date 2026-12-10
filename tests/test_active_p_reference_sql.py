@@ -20,7 +20,10 @@ def sql(statement):
 
 @pytest.fixture
 def batches():
-    sql('truncate active_p_reference_current,active_p_reference_accounts,active_p_reference_batches;')
+    tables='active_p_reference_current,active_p_reference_accounts,active_p_reference_batches'
+    if sql("select to_regclass('public.lcad_bpp_review_runs')"):
+        tables+=',lcad_bpp_review_runs'
+    sql('truncate '+tables+';')
     def add(previous=None,ready=True,count=1):
         bid=str(uuid4());prev=f"'{previous}'" if previous else 'null'
         sql(f"""insert into active_p_reference_batches(id,district_id,filename,sha256,created_by,summary,previous_batch_id,status)
@@ -28,7 +31,7 @@ def batches():
         insert into active_p_reference_accounts values('{DISTRICT}','{bid}','P1','[{{"DBA":"One"}},{{"DBA":"Two"}}]');""")
         return bid
     yield add
-    sql('truncate active_p_reference_current,active_p_reference_accounts,active_p_reference_batches;')
+    sql('truncate '+tables+';')
 
 
 def apply(bid,district=DISTRICT):
@@ -82,3 +85,13 @@ def test_failure_during_pointer_write_rolls_back_old_status_and_new_activation(b
         assert sql(f"select status from active_p_reference_batches where id='{second}'")=='READY'
         assert sql(f"select activated_at is null from active_p_reference_batches where id='{second}'")=='t'
     finally:sql('drop trigger active_p_test_failure on active_p_reference_current;drop function active_p_test_failure();')
+
+
+def test_review_assignment_run_ledger_is_private_and_one_run_per_district(batches):
+    if not sql("select to_regclass('public.lcad_bpp_review_runs')"):pytest.skip('Review-run migration not installed locally')
+    batch=batches();apply(batch);run=str(uuid4())
+    statement=f"set role service_role;insert into lcad_bpp_review_runs(id,district_id,actor_id,reference_version,status) values('{run}','{DISTRICT}','{ACTOR}','{batch}','RUNNING');"
+    sql(statement)
+    with pytest.raises(subprocess.CalledProcessError):sql(statement.replace(run,str(uuid4())))
+    assert sql("select relrowsecurity from pg_class where relname='lcad_bpp_review_runs'")=='t'
+    for role in ['anon','authenticated']:assert sql(f"select has_table_privilege('{role}','lcad_bpp_review_runs','SELECT')")=='f'

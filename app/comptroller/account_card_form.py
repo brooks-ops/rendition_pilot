@@ -65,6 +65,15 @@ def form(item,jurisdiction,summary):
         business_name=item.business_name or '',situs_address=item.source_address or '',situs_city=item.source_city or '',situs_state=item.source_state or '',situs_zip=item.source_zip or '',
         map_id=summary.get('map_id') or '',neighborhood=summary.get('neighborhood') or '',property_link=summary.get('suggested_property_link') or '',tug=str(summary.get('tug') or ''),
         sales_tax_id=item.raw.get('source_taxpayer_id') or '',permit_issued=item.permit_start_date or '',new_value_year=year)
+    review=summary.get('lcad_review')
+    if review:
+        # These are parcel-backed suggestions. Saved appraiser edits still win below.
+        data.update(appraiser=review.get('appraiser_initials') or '',
+            appraiser_code=review.get('bp_code') or '',section=review.get('bp_code') or '',
+            tug=review.get('tug') or '',map_id=review.get('map_id') or '',
+            neighborhood=review.get('neighborhood') or '',property_link=review.get('r_account') or '',
+            link_reason=review.get('assignment_reason') or '',sic=review.get('sic') or '',
+            tax_year='2027',new_value_year='2027')
     data['segments']=[{key:'' for key in SEGMENT_FIELDS} for _ in range(4)]
     saved=item.raw.get('account_card_draft')
     if saved:
