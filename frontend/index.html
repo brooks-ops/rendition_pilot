@@ -873,6 +873,18 @@
       </div>
 
       <div id="view-admin" class="view">
+        <section class="card hidden" id="active-p-panel">
+          <h3>Refresh Active P Accounts — LCAD</h3>
+          <p class="subtle">Upload the complete active 2027 CRS export across every SIC. Use the first worksheet. This replaces only Rendition Pilot’s read-only reference list; it does not create or change CRS accounts or refresh intelligence matches.</p>
+          <div id="active-p-current" role="status">Loading current reference…</div>
+          <div class="field"><label for="active-p-file">CRS Excel export (up to 32 MB)</label><input id="active-p-file" type="file" accept=".xlsx,.xls"></div>
+          <button type="button" id="active-p-preview">Preview active P accounts</button>
+          <div id="active-p-preview-result" role="status" style="margin:12px 0"></div>
+          <label><input type="checkbox" id="active-p-confirm"> I checked the counts and confirm this is the full active 2027 P-account export across every SIC.</label>
+          <div class="button-row"><button type="button" id="active-p-apply" disabled>Activate reference list</button><button type="button" id="active-p-reload" class="secondary">Reload current list</button></div>
+          <details><summary>Current read-only reference accounts</summary><div id="active-p-accounts"></div><button type="button" id="active-p-prev" class="secondary">Previous</button><button type="button" id="active-p-next" class="secondary">Next</button></details>
+        </section>
+
         <section class="card" id="activity-analytics">
           <h3>Appraiser activity</h3>
           <div class="field"><label for="activity-workspace">Workspace</label><select id="activity-workspace"><option value="all">All workspaces</option><option value="bpp">BPP</option><option value="commercial">Commercial</option></select></div>
@@ -1254,7 +1266,7 @@
           $("bpp-page-title").textContent = button.textContent.trim();
           $("bpp-breadcrumb").textContent = button.textContent.trim();
           document.querySelectorAll(".bpp-navigation [data-view]").forEach(item => item.setAttribute("aria-current", item === button ? "page" : "false"));
-          if (button.dataset.view === "admin" && appState.auth?.district?.role === "admin") { refreshDistrictUsers(); refreshActivityAnalytics(); }
+          if (button.dataset.view === "admin" && appState.auth?.district?.role === "admin") { refreshDistrictUsers(); refreshActivityAnalytics(); loadActivePReference(); }
           if (button.dataset.view === "intelligence" && canUseBpp()) refreshIntelligenceQueue();
           if (button.dataset.view === "mailing" && canUseBpp()) refreshMailingQueue();
           if (button.dataset.view === "readiness" && appState.auth?.district?.role === "admin") refreshReadiness().catch((error) => showFlash(error.message, "error"));
@@ -2450,6 +2462,58 @@
       } catch (error) { $("cad-review-status").textContent = error.message; button.disabled = false; }
       finally { cadUi.busy = false; }
     }
+    let activePPreview = null, activePOffset = 0, activePBusy = false;
+    const activePAllowed = () => appState.auth?.district?.role === 'admin' && appState.auth?.district?.district_id === 'eaf6d75a-6225-4a34-9d32-f372888c0470';
+    function activePSummary(q) {
+      return `Tax year ${q.tax_year} · ${q.unique_accounts.toLocaleString()} unique P accounts · ${q.source_rows.toLocaleString()} source rows · ${q.repeated_p_count.toLocaleString()} repeated P numbers · ${q.missing_dba_and_owner_count.toLocaleString()} accounts missing both DBA and owner · ${q.missing_situs_count.toLocaleString()} accounts missing a situs`;
+    }
+    function activePTable(accounts) {
+      return `<table><thead><tr><th>P account</th><th>Source names and addresses</th></tr></thead><tbody>${accounts.map(a=>`<tr><td>${cadHtml(a.account_number)}</td><td>${a.rows.map(r=>`Property ID: ${cadHtml(r.PropertyID)} · DBA: ${cadHtml(r.DBA || 'Missing')} · Party: ${cadHtml(r.PartyName || 'Missing')} · Primary owner: ${cadHtml(r.PrimaryOwner || 'Missing')}<br>Situs: ${cadHtml(r.SitusAddress || 'Missing')} · Property address: ${cadHtml(r.PropertyAddress || 'Missing')}`).join('<hr>')}</td></tr>`).join('')}</tbody></table>`;
+    }
+    async function loadActivePReference(offset=0) {
+      $('active-p-panel').classList.toggle('hidden', !activePAllowed());
+      if (!activePAllowed()) return;
+      try {
+        const data = await cadApi('active-p-current', {offset}); activePOffset = offset;
+        $('active-p-current').textContent = data.current ? `${activePSummary(data.current.summary)}. Imported ${cadDate(data.current.created_at)}; activated ${cadDate(data.current.activated_at)}.` : 'No active reference list has been imported yet.';
+        $('active-p-accounts').innerHTML = activePTable(data.accounts);
+        $('active-p-prev').disabled = offset===0; $('active-p-next').disabled = !data.has_more;
+      } catch(error) { $('active-p-current').textContent=error.message; }
+    }
+    function invalidateActivePPreview() {
+      activePPreview=null; $('active-p-confirm').checked=false; $('active-p-apply').disabled=true;
+      $('active-p-preview-result').textContent='';
+    }
+    $('active-p-file').addEventListener('change', invalidateActivePPreview);
+    $('active-p-confirm').addEventListener('change', ()=>{$('active-p-apply').disabled=activePBusy || !activePPreview || !$('active-p-confirm').checked;});
+    $('active-p-preview').addEventListener('click', async()=>{
+      if(activePBusy)return;
+      invalidateActivePPreview(); activePBusy=true; $('active-p-preview').disabled=true; $('active-p-file').disabled=true;
+      try {
+        const file=$('active-p-file').files[0]; if(!file)throw new Error('Choose the CRS Excel export first.');
+        if(file.size>32*1024*1024)throw new Error('Upload a file smaller than 32 MB.');
+        $('active-p-preview-result').textContent='Validating and staging preview… The current list stays available.';
+        const encoded=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Could not read this file.'));reader.readAsDataURL(file);});
+        const data=await cadApi('active-p-preview',{filename:file.name,file_base64:encoded}); activePPreview=data.batch_id;
+        const q=data.summary;
+        $('active-p-preview-result').innerHTML=`<strong>${cadHtml(activePSummary(q))}</strong><p>Import date: ${cadHtml(cadDate(data.import_date))}. ${q.previous_unique_accounts==null?'No previous reference import to compare.':`Previous: ${q.previous_unique_accounts.toLocaleString()} unique accounts; change: ${q.unique_count_change>0?'+':''}${q.unique_count_change.toLocaleString()}.`}</p><p class="subtle">A count comparison cannot prove every SIC was included. Verify the export scope before activating.</p><details><summary>Repeated P numbers and missing data</summary><pre>${cadHtml(JSON.stringify({repeated_p_numbers:q.repeated_p_numbers,missing_dba_and_owner:q.missing_dba_and_owner,missing_situs:q.missing_situs},null,2))}</pre></details><details><summary>Sample source rows</summary>${activePTable(data.sample_accounts)}</details>`;
+      } catch(error) { $('active-p-preview-result').textContent=error.message; }
+      finally {activePBusy=false;$('active-p-preview').disabled=false;$('active-p-file').disabled=false;$('active-p-apply').disabled=!activePPreview || !$('active-p-confirm').checked;}
+    });
+    $('active-p-apply').addEventListener('click',async()=>{
+      if(activePBusy || !activePPreview || !$('active-p-confirm').checked)return;
+      activePBusy=true; $('active-p-apply').disabled=true; $('active-p-preview').disabled=true; $('active-p-file').disabled=true;
+      try {
+        await cadApi('active-p-apply',{batch_id:activePPreview}); invalidateActivePPreview();
+        $('active-p-preview-result').textContent='Reference list activated. CRS accounts and intelligence matches were not changed.';
+        await loadActivePReference();
+      } catch(error){$('active-p-preview-result').textContent=error.message;}
+      finally {activePBusy=false;$('active-p-apply').disabled=!activePPreview || !$('active-p-confirm').checked;$('active-p-preview').disabled=false;$('active-p-file').disabled=false;}
+    });
+    $('active-p-reload').addEventListener('click',()=>loadActivePReference());
+    $('active-p-prev').addEventListener('click',()=>loadActivePReference(Math.max(0,activePOffset-100)));
+    $('active-p-next').addEventListener('click',()=>loadActivePReference(activePOffset+100));
+
     function cadMapping() { return Object.fromEntries([...document.querySelectorAll("[data-cad-field]")].filter(el => el.value).map(el => [el.dataset.cadField, el.value])); }
     async function previewCadImport(useMapping = false) {
       const button = $(useMapping ? "cad-import-validate" : "cad-import-preview"); button.disabled = true;

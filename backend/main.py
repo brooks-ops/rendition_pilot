@@ -2650,6 +2650,59 @@ def _cad_import_context(request):
     return jurisdiction, file_bytes
 
 
+# Active P refresh is deliberately separate from the CAD matching importer.
+class ActivePApplyRequest(SessionRequest):
+    batch_id: UUID
+
+
+class ActivePReadRequest(SessionRequest):
+    offset: int = Field(default=0, ge=0)
+
+
+def _active_p_context(token, *, admin=False):
+    from app.active_p_reference import LCAD_ID
+    district = require_district_admin(token) if admin else require_bpp_access(token)
+    if district.district_id != LCAD_ID:
+        raise HTTPException(403, 'Active P Accounts is available only to authorized LCAD users.')
+    return district
+
+
+@app.post('/api/admin/intelligence/active-p-preview')
+def active_p_preview(request: CadImportRequest):
+    from app import active_p_reference as reference
+    district = _active_p_context(request.access_token, admin=True)
+    try:
+        data = base64.b64decode(request.file_base64, validate=True)
+        if len(data) > 32 * 1024 * 1024:
+            raise ValueError('Upload a file smaller than 32 MB.')
+        return reference.preview(district, data, request.filename)
+    except (ValueError, comptroller_property_import.PropertyImportError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post('/api/admin/intelligence/active-p-apply')
+def active_p_apply(request: ActivePApplyRequest):
+    from app import active_p_reference as reference
+    district = _active_p_context(request.access_token, admin=True)
+    try:
+        return reference.activate(district, str(request.batch_id))
+    except ComptrollerServiceError as exc:
+        raise HTTPException(409, 'Refresh could not be confirmed. Reload the current list status; preview again if another admin refreshed it.') from exc
+
+
+@app.post('/api/admin/intelligence/active-p-current')
+def active_p_current(request: ActivePReadRequest):
+    from app import active_p_reference as reference
+    district = _active_p_context(request.access_token)
+    active = reference.current(district.district_id)
+    if not active:
+        return {'current':None, 'accounts':[]}
+    rows = reference._request('GET','active_p_reference_accounts',params={
+        'district_id':f'eq.{district.district_id}', 'batch_id':f'eq.{active["id"]}',
+        'select':'account_number,rows', 'order':'account_number', 'offset':request.offset, 'limit':100})
+    return {'current':active, 'accounts':rows, 'offset':request.offset, 'has_more':len(rows)==100}
+
+
 @app.post("/api/admin/intelligence/cad-import-preview")
 def intelligence_cad_import_preview(request: CadImportRequest):
     jurisdiction, file_bytes = _cad_import_context(request)
