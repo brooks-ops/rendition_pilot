@@ -122,3 +122,20 @@ def test_transient_network_failure_retries_without_hiding_permission_failures(mo
     denied=Mock(side_effect=ValueError('permission'))
     with pytest.raises(ValueError):review._retry(denied)
     assert denied.call_count==1
+
+
+def test_same_building_account_group_retains_both_links_and_common_codes_on_card():
+    j,parcels,roster=inputs()
+    first=parcels['prop'];first['real_account_number']='R75148'
+    parcels['second']={**first,'id':'second','real_account_number':'R75230'}
+    group=[{'property_id':'prop','r_account':'R75148'},{'property_id':'second','r_account':'R75230'}]
+    i=item(raw={'property_record_id':'prop','evidence':{'lcad_non1111_upload':True,'r_account_candidates':group},'assigned_to':'james'})
+    row=review.row_for(i,j,lcad_1111.reference_index({}),parcels,{},roster)
+    assert row['r_accounts']==['R75148','R75230'] and row['bp_code']=='BP1'
+    card=form(i,j,{'appraiser':{},'lcad_review':row,'personal_property_accounts':[],'exceptions':[]})
+    assert card['data']['property_link']=='R75148, R75230'
+    assert card['data']['appraiser']=='JPS' and card['data']['tug']=='4'
+    assert card['data']['sic']==card['data']['legal_description']==''
+    parcels['second']['map_id']='CHANGED'
+    changed=review.row_for(i,j,lcad_1111.reference_index({}),parcels,{},roster)
+    assert changed['target_user_id'] is None and changed['r_accounts']==['R75148','R75230']

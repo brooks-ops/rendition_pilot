@@ -73,3 +73,15 @@ def test_existing_cross_source_work_is_reused_and_started_work_not_moved(data):
     sql(f"update bpp_intelligence_items set status='IN_REVIEW',account_card_draft='{{\"sic\":\"2222\"}}' where id='{existing}'")
     assert send(data)['preserved_started_or_completed']==1
     assert sql(f"select account_card_draft->>'sic' from bpp_intelligence_items where id='{existing}'")=='2222'
+
+
+def test_approved_alternate_address_links_are_private_and_county_scoped(data):
+    if not sql("select to_regclass('public.lcad_parcel_address_links')"):pytest.skip('Approved address-link migration not installed')
+    for role in ['anon','authenticated']:
+        assert sql(f"select has_table_privilege('{role}','lcad_parcel_address_links','SELECT')")=='f'
+        assert sql(f"select has_table_privilege('{role}','lcad_parcel_address_links','INSERT')")=='f'
+    assert sql("select relrowsecurity from pg_class where relname='lcad_parcel_address_links'")=='t'
+    statement=f"insert into lcad_parcel_address_links(district_id,jurisdiction_id,address_key,source_address,r_account,approved_by,approval_reason) values('{D}','{data[0]}','11804 UNIVERSITY','11804 UNIVERSITY SUITE A','R151842','{A}','Approved by Brooks for this regression test');"
+    # Local-only transaction: don't leave source links behind for other tests.
+    sql('begin;set role service_role;'+statement+'rollback;')
+    with pytest.raises(subprocess.CalledProcessError):sql('begin;'+statement.replace(D,str(uuid4()))+'rollback;')

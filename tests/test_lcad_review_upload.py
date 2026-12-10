@@ -13,7 +13,7 @@ from tests.test_backend_intelligence_queue import make_district
 
 def classify(data,accounts=None,parcels=None):
     rows,excluded=upload.parse(excel(data));j,_,roster=inputs()
-    return upload.classify(rows,accounts or {},j,parcels or {},roster),excluded
+    return upload.classify(rows,accounts or {},j,{k:{'id':k,'real_account_number':k,**v} for k,v in (parcels or {}).items()},roster),excluded
 
 
 def test_file_workflow_classifies_exact_possible_and_new_without_printing():
@@ -57,7 +57,9 @@ def test_check_scopes_reads_preserves_reference_and_rejects_stale_snapshot(monke
     monkeypatch.setattr(upload.lcad_review,'_request',request)
     data=upload.check(context,excel([card(SIC='2222')]))
     assert data['counts']=={upload.REVIEW:1} and 'data' not in data['rows'][0]
-    assert all(m=='GET' and p['jurisdiction_id']=='eq.'+j.id and p['tax_year']=='eq.2027' for m,t,p in calls)
+    assert all(m=='GET' and p['jurisdiction_id']=='eq.'+j.id for m,t,p in calls)
+    assert all(p['tax_year']=='eq.2027' for m,t,p in calls if t=='real_property_records')
+    assert all(p['district_id']=='eq.'+ref.LCAD_ID and p['active']=='eq.true' for m,t,p in calls if t=='lcad_parcel_address_links')
     monkeypatch.setattr(ref,'is_current',lambda *a:False)
     with pytest.raises(ValueError,match='changed'):upload.check(context,excel([card(SIC='2222')]))
     with pytest.raises(ValueError,match='LCAD'):upload.check(replace(context,district_id='other'),b'')
@@ -168,7 +170,7 @@ def test_parent_building_r_match_ignores_tenant_units_but_p_duplicate_check_does
 
 
 def test_numbered_street_search_includes_the_actual_cad_ordinal_spelling():
-    assert upload.parcel_search_bases({'OP_ADDRESS':'2807 42 ST BLDG A STE 200'})=={'2807 42 STREET','2807 42ND STREET'}
+    assert {'2807 42 STREET','2807 42ND STREET','2807 42'} <= upload.parcel_search_bases({'OP_ADDRESS':'2807 42 ST BLDG A STE 200'})
     assert '123 EAST 11TH STREET' in upload.parcel_search_bases({'OP_ADDRESS':'123 E 11 ST SUITE 2'})
     assert '123 21ST STREET' in upload.parcel_search_bases({'OP_ADDRESS':'123 21 ST'})
 
@@ -202,3 +204,57 @@ def test_failed_provided_link_is_researched_by_main_address_and_alias_pages_are_
     assert row['r_account']=='R100000' and row['provided_r_account']=='R999999'
     assert row['parcel_match_basis']=='MAIN_BUILDING_ADDRESS'
     assert row['bp_code']=='BP1' and row['appraiser_initials']=='JPS'
+
+
+def test_actual_failed_examples_resolve_suffix_shared_building_and_confirmed_frontage(monkeypatch):
+    from app.comptroller.lcad_access import OWNER_USER_ID
+    context=replace(make_district(),district_id=ref.LCAD_ID,user_id=OWNER_USER_ID)
+    j,_,roster=inputs()
+    j=replace(j,appraiser_assignment_rules={'by_neighborhood':{'0313':'BP1','0312':'BP1','0770':'BP1'}})
+    monkeypatch.setattr(upload.lcad_review,'get_jurisdiction_by_district_id',lambda _:j)
+    monkeypatch.setattr(ref,'for_1111',lambda *a,**k:{'version':'v','accounts':{}})
+    monkeypatch.setattr(ref,'is_current',lambda *a:True)
+    monkeypatch.setattr(upload.bpp_assignments,'eligible_roster',lambda _:roster)
+    def parcel(r,street,nbhd,map_id):
+        return {'id':r,'real_account_number':r,'tax_year':2027,'situs_address_raw':street+', LUBBOCK, TX 79413','situs_city':None,'situs_zip':'79413','tug':'TUG1','map_id':map_id,'neighborhood':nbhd}
+    indiana=parcel('R132222','6405 INDIANA AVE','0313','509')
+    quaker=[parcel(r,'6901 QUAKER AVE','0312','513') for r in ['R75148','R75230']]
+    university={**parcel('R151842','11803 UNIVERSITY AVE','0770','522'),'situs_zip':'79423','situs_address_raw':'11803 UNIVERSITY AVE, LUBBOCK, TX 79423','tug':'TUG12'}
+    alias={'id':'approval','address_key':'11804 UNIVERSITY','city':'LUBBOCK','zip':'79423','r_account':'R151842','approved_by':OWNER_USER_ID,'approval_reason':'Brooks confirmed this alternate business address.'}
+    calls=[]
+    delivery=[]
+    def request(method,table,params=None,payload=None):
+        calls.append((method,table,params))
+        if method=='POST':delivery.append(payload);return {'created':len(payload['p_rows']),'assigned':len(payload['p_rows'])}
+        if table=='bpp_intelligence_items':return []
+        if table=='lcad_parcel_address_links':return [alias]
+        if 'or' in params:return [indiana,*quaker]
+        return [university] if 'R151842' in params.get('real_account_number','') else []
+    monkeypatch.setattr(upload.lcad_review,'_request',request)
+    content=excel([card(SIC='2222',LINK_='',OP_ADDRESS='11804 UNIVERSITY SUITE A',OP_ZIP='79423'),card(SIC='2222',LINK_='',OP_ADDRESS='6405 INDIANA',OP_ZIP='79413'),card(SIC='2222',LINK_='',OP_ADDRESS='6901 QUAKER',OP_ZIP='79413')])
+    result=upload.check(context,content)
+    uni,ind,qua=result['rows']
+    assert uni['r_accounts']==['R151842'] and uni['parcel_match_basis']=='CONFIRMED_ADDRESS_LINK'
+    assert ind['r_accounts']==['R132222'] and ind['map_id']=='509'
+    assert qua['r_accounts']==['R75148','R75230'] and qua['parcel_match_basis']=='SHARED_BUILDING_CODES'
+    assert qua['map_id']=='513' and qua['neighborhood']=='0312'
+    assert all(r['target_user_id']=='james' and r['property_id'] for r in result['rows'])
+    assert all(m=='GET' for m,t,p in calls)
+    sent=upload.dispatch(context,content,reference_version='v',upload_digest=upload.shared.upload_digest(content))
+    assert sent['counts']['assigned']==3
+    plan=delivery[0]['p_rows'];assert len(plan)==3
+    assert plan[0]['evidence']['confirmed_address_links'][0]['r_account']=='R151842'
+    assert plan[2]['evidence']['card_defaults']['property_link']=='R75148, R75230'
+    assert len(plan[2]['evidence']['r_account_candidates'])==2
+    # A wrong street type remains a contradiction; omissions alone are accepted.
+    assert not upload.parcel_matches(card(OP_ADDRESS='6405 INDIANA CT',OP_ZIP='79413'),indiana)
+
+
+def test_multiple_real_accounts_with_conflicting_codes_are_shown_without_inventing_assignment():
+    rows,_=upload.parse(excel([card(SIC='2222',OP_ADDRESS='6901 QUAKER',LINK_='')]))
+    candidates=[{'id':r,'real_account_number':r,'tax_year':2027,'situs_address_raw':'6901 QUAKER AVE, LUBBOCK TX 79401','map_id':m,'tug':'TUG1','neighborhood':'0018'} for r,m in [('R1','1'),('R2','2')]]
+    rows[0].update(derived_link='R1',matched_parcels=candidates)
+    j,_,roster=inputs();result=upload.classify(rows,{},j,{'R1':candidates[0]},roster)[0]
+    assert result['r_accounts']==['R1','R2'] and result['target_user_id'] is None
+    assert result['parcel_candidates'][1]['map_id']=='2'
+    assert any('conflicting' in w for w in result['warnings'])

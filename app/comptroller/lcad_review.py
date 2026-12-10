@@ -65,6 +65,12 @@ def row_for(item, jurisdiction, index, parcels, permits, roster):
     prop=parcels.get(item.raw.get('property_record_id'))
     reliable=bool(prop and prop.get('tax_year')==2027 and
         str(prop.get('real_account_number') or '').startswith('R') and item.property_match_status in ACCEPTED_PARCELS)
+    group=(item.raw.get('evidence') or {}).get('r_account_candidates') or []
+    group_members=[parcels.get(c.get('property_id')) for c in group if isinstance(c,dict)]
+    if group:
+        reliable=bool(reliable and len(group_members)==len(group) and all(p and p.get('tax_year')==2027 and
+            (p.get('tug'),p.get('neighborhood'),p.get('map_id'))==(prop.get('tug'),prop.get('neighborhood'),prop.get('map_id')) for p in group_members))
+    r_accounts=sorted({p['real_account_number'] for p in group_members if p}) if group else ([prop['real_account_number']] if prop else [])
     if not reliable:warnings.append('Parcel is missing, ambiguous, tentative, or not a current 2027 R account; codes are not auto-filled.')
     tug,nbhd,map_id=(prop.get('tug'),prop.get('neighborhood'),prop.get('map_id')) if reliable else (None,None,None)
     assignment=assign_appraiser(jurisdiction,tug=tug,neighborhood=nbhd) if reliable else None
@@ -79,7 +85,7 @@ def row_for(item, jurisdiction, index, parcels, permits, roster):
         'situs':item.source_address,'sic':sic or None,'sic_status':'KNOWN_NON_1111' if sic else 'NEEDS_SIC_REVIEW',
         'naics':naics or None,'duplicate_status':duplicate,'p_accounts':sorted(exact or candidates),
         'property_match_status':item.property_match_status,'property_id':prop['id'] if reliable else None,
-        'r_account':prop['real_account_number'] if reliable else None,'tug':tug,'map_id':map_id,'neighborhood':nbhd,
+        'r_account':prop['real_account_number'] if reliable else None,'r_accounts':r_accounts,'tug':tug,'map_id':map_id,'neighborhood':nbhd,
         'bp_code':code,'appraiser_initials':lcad_1111.INITIALS.get(code),
         'appraiser_label':target['label'] if target else None,'target_user_id':target['id'] if target else None,
         'assignment_basis':assignment.basis if assignment else 'unassigned',
@@ -98,7 +104,7 @@ def prepare(context, *, items=None):
     if items is None:
         items=intelligence.list_intelligence_queue(context.district_id,signal_type='new_business',assigned_to=bpp_visibility.assignment_filter(context))
     items=[i for i in items if i.district_id==context.district_id and i.signal_type=='new_business' and i.status in {'NEW','IN_REVIEW'} and sic_for(i)!='1111' and bpp_visibility.can_view_item(context,i)]
-    parcels=_related('real_property_records','id',[i.raw.get('property_record_id') for i in items],
+    parcels=_related('real_property_records','id',[i.raw.get('property_record_id') for i in items]+[c.get('property_id') for i in items for c in ((i.raw.get('evidence') or {}).get('r_account_candidates') or []) if isinstance(c,dict)],
         scope={'jurisdiction_id':f'eq.{jurisdiction.id}'},select='id,tax_year,real_account_number,tug,neighborhood,map_id,source_import_id,source_updated_at')
     permits=_related('comptroller_permit_locations','id',[i.raw.get('source_permit_location_id') for i in items],
         scope={'district_id':f'eq.{context.district_id}'},select='id,source_row_raw')

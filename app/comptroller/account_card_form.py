@@ -71,7 +71,7 @@ def form(item,jurisdiction,summary):
         data.update(appraiser=review.get('appraiser_initials') or '',
             appraiser_code=review.get('bp_code') or '',section=review.get('bp_code') or '',
             tug=review.get('tug') or '',map_id=review.get('map_id') or '',
-            neighborhood=review.get('neighborhood') or '',property_link=review.get('r_account') or '',
+            neighborhood=review.get('neighborhood') or '',property_link=', '.join(review.get('r_accounts') or ([review['r_account']] if review.get('r_account') else [])),
             link_reason=review.get('assignment_reason') or '',sic=review.get('sic') or '',
             tax_year='2027',new_value_year='2027')
     workbook_review=bool((item.raw.get('evidence') or {}).get('lcad_non1111_upload'))
