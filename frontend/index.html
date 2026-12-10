@@ -768,14 +768,7 @@
           <details id="lcad-1111-panel" hidden class="card bpp-data-tools" style="margin-bottom:16px;">
             <summary><strong>LCAD Residential 1111 cards</strong></summary>
             <p id="lcad-1111-reference" role="status"></p>
-            <div id="lcad-1111-import-controls" hidden>
-              <div class="layout-3">
-                <div class="field"><label for="lcad-1111-reference-file">Full active P-account CRS export</label><input id="lcad-1111-reference-file" type="file" accept=".xlsx"></div>
-                <div class="field"><label for="lcad-1111-date">CRS export as-of date</label><input id="lcad-1111-date" type="date"></div>
-                <div class="button-row"><button id="lcad-1111-preview" type="button">Preview refresh</button><button id="lcad-1111-apply" type="button" disabled>Activate export</button></div>
-              </div>
-              <p id="lcad-1111-import-status" role="status"></p>
-            </div>
+            <p class="subtle">Uses the same active P-account list as Admin → Refresh Active P Accounts — LCAD. Future refreshes apply here automatically. Check your workbook again after a refresh.</p>
             <div class="field"><label for="lcad-1111-batch-file">Residential 1111 workbook</label><input id="lcad-1111-batch-file" type="file" accept=".xlsx"></div>
             <div class="button-row">
               <button id="lcad-1111-check" type="button">Check for existing P accounts</button>
@@ -1019,7 +1012,7 @@
 
   <script src="/frontend/auth-session.js?v=20261029-security1"></script>
   <script src="/frontend/bpp-account-card.js"></script>
-  <script src="/frontend/lcad-1111.js"></script>
+  <script src="/frontend/lcad-1111.js?v=20261210-shared-reference"></script>
   <script src="/frontend/returned-mail.js?v=20261109research2"></script>
   <script>
     const API_BASE = (() => {

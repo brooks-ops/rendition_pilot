@@ -60,48 +60,56 @@ class Lcad1111Test(TestCase):
         results = lcad_1111.check_batch(excel([clean, clean]), accounts)
         self.assertTrue(all(r['status'] == lcad_1111.REVIEW for r in results))
 
-    def test_route_refresh_access_and_print_gate(self):
-        district = DistrictContext(str(uuid4()), 'lubbock-cad', 'LCAD', 'admin@example.test', str(uuid4()), role='admin')
-        stored = {}
-
+    def test_shared_reference_route_and_print_gate(self):
+        from app import active_p_reference as ref
+        district = DistrictContext(ref.LCAD_ID, 'lubbock-cad', 'LCAD', 'admin@example.test', str(uuid4()), role='admin')
+        version = str(uuid4())
+        source = input_row()
+        batch = {'id':version,'filename':'active.xlsx','created_at':'2026-12-10T17:00:00Z',
+                 'activated_at':'2026-12-10T17:01:00Z','summary':{'tax_year':2027,'unique_accounts':1,'source_rows':1}}
+        calls = []
         def store(method, table, *, params=None, payload=None):
-            if method == 'GET':
-                return [dict(stored)] if stored else []
-            stored.update(payload)
-            return [dict(stored)]
-
+            calls.append((method,table,params))
+            self.assertEqual(method,'GET')
+            self.assertEqual(params['district_id'], 'eq.'+ref.LCAD_ID)
+            if table=='active_p_reference_current':
+                return [{'batch_id':version}] if not params.get('batch_id') or params['batch_id']=='eq.'+version else []
+            if table=='active_p_reference_batches':return [batch]
+            if table=='active_p_reference_accounts':return [{'account_number':'P100','rows':[source]}]
+            self.fail('Unexpected table: '+table)
         def req(data=None, **kwargs):
             return main.Lcad1111Request(access_token='test',
                 file_base64=base64.b64encode(data).decode() if data else None, **kwargs)
-
         with mock.patch.object(main, 'require_bpp_access', return_value=district) as access, \
-             mock.patch.object(main.comptroller_cad_review, '_request', side_effect=store) as db:
-            valid = excel([input_row()])
-            preview = main.lcad_1111_workspace('preview', req(valid, source_as_of=date(2026, 12, 1)))
-            saved = main.lcad_1111_workspace('apply', req(valid, source_as_of=date(2026, 12, 1),
-                upload_digest=preview['upload_digest']))
-            self.assertEqual(saved['reference']['metrics']['accounts'], 1)
-            before = dict(stored)
-            with self.assertRaises(HTTPException):
-                main.lcad_1111_workspace('apply', req(b'invalid', source_as_of=date(2026, 12, 1)))
-            self.assertEqual(stored, before)
-            batch = excel([card(), card(OWNER_NAME='NEW OWNER', OPERATING_NAME='NEW DBA', OP_ADDRESS='7 TEST ST')])
-            checked = main.lcad_1111_workspace('check', req(batch))
+             mock.patch.object(ref, '_request', side_effect=store) as db:
+            status=main.lcad_1111_workspace('status',req())
+            self.assertEqual(status['reference']['metrics']['accounts'],1)
+            self.assertFalse(status['can_refresh'])
+            for action in ['preview','apply']:
+                with self.assertRaises(HTTPException) as retired:main.lcad_1111_workspace(action,req())
+                self.assertEqual(retired.exception.status_code,410)
+            batch_file = excel([card(),card(OWNER_NAME='NEW OWNER',OPERATING_NAME='NEW DBA',OP_ADDRESS='7 TEST ST')])
+            checked=main.lcad_1111_workspace('check',req(batch_file))
+            self.assertEqual(checked['reference']['version'],version)
+            self.assertEqual([r['status'] for r in checked['rows']],[lcad_1111.EXISTS,lcad_1111.READY])
             with self.assertRaises(HTTPException) as stale:
-                main.lcad_1111_workspace('print', req(batch, reference_version=uuid4(), upload_digest=checked['upload_digest']))
-            self.assertEqual(stale.exception.status_code, 409)
-            printed = main.lcad_1111_workspace('print', req(batch, reference_version=stored['version'],
-                upload_digest=checked['upload_digest']))
-            self.assertEqual(printed['count'], 1)
+                main.lcad_1111_workspace('print',req(batch_file,reference_version=uuid4(),upload_digest=checked['upload_digest']))
+            self.assertEqual(stale.exception.status_code,409)
+            with self.assertRaises(HTTPException) as changed_file:
+                main.lcad_1111_workspace('print',req(batch_file,reference_version=version,upload_digest='different'))
+            self.assertEqual(changed_file.exception.status_code,409)
+            printed=main.lcad_1111_workspace('print',req(batch_file,reference_version=version,upload_digest=checked['upload_digest']))
+            self.assertEqual(printed['count'],1)
             with ZipFile(BytesIO(base64.b64decode(printed['document_base64']))) as doc:
-                xml = doc.read('word/document.xml').decode()
-                for value in ['NEW DBA', 'JPS', 'BP1', '2027', 'R123', '2500']:
-                    self.assertIn(value, xml)
-                self.assertNotIn('LEMONS LLC', xml)
-                self.assertNotIn('MERGEFIELD', xml)
-            access.return_value = DistrictContext(str(uuid4()), 'another-cad', 'Other', 'x@example.test')
+                xml=doc.read('word/document.xml').decode()
+                for value in ['NEW DBA','JPS','BP1','2027','R123','2500']:self.assertIn(value,xml)
+                self.assertNotIn('LEMONS LLC',xml);self.assertNotIn('MERGEFIELD',xml)
+            with mock.patch.object(ref,'is_current',return_value=False):
+                for action in ['check','print']:
+                    with self.assertRaises(HTTPException) as refreshed:
+                        main.lcad_1111_workspace(action,req(batch_file,reference_version=version,upload_digest=checked['upload_digest']))
+                    self.assertEqual(refreshed.exception.status_code,409)
+            access.return_value=DistrictContext(str(uuid4()),'lubbock-cad','Other','x@example.test')
             db.reset_mock()
-            with self.assertRaises(HTTPException) as denied:
-                main.lcad_1111_workspace('status', req())
-            self.assertEqual(denied.exception.status_code, 403)
-            db.assert_not_called()
+            with self.assertRaises(HTTPException) as denied:main.lcad_1111_workspace('status',req())
+            self.assertEqual(denied.exception.status_code,403);db.assert_not_called()

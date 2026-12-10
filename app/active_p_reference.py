@@ -89,3 +89,51 @@ def preview(district, data: bytes, filename: str) -> dict:
 
 def activate(district, batch_id: str):
     return _request('POST','rpc/activate_active_p_reference',payload={'p_district':district.district_id,'p_batch':batch_id,'p_actor':district.user_id})
+
+
+def for_1111(district_id: str, *, include_accounts=False) -> dict | None:
+    """Read the active immutable batch; never copy it into a second store.
+
+    Every request pins one batch ID. Pagination must reconcile with its saved
+    counts so a partial fetch cannot silently produce false new-business leads.
+    PrimaryOwner is a CRS yes/no flag, not an owner name.
+    """
+    if district_id != LCAD_ID:
+        raise ValueError('This reference is available only to LCAD.')
+    batch = current(district_id)
+    if not batch:
+        return None
+    summary = batch['summary']
+    reference = {'version':batch['id'], 'tax_year':summary['tax_year'],
+        'filename':batch['filename'], 'imported_at':batch['created_at'],
+        'activated_at':batch['activated_at'], 'source_as_of':None,
+        'metrics':{'accounts':summary['unique_accounts'], 'rows':summary['source_rows']}}
+    if summary['tax_year'] != 2027:
+        raise ValueError('The active P reference must be for 2027.')
+    if not include_accounts:
+        return reference
+    accounts = {}; source_rows = 0; expected = summary['unique_accounts']; offset = 0
+    while offset < expected:
+        page = _request('GET','active_p_reference_accounts',params={
+            'district_id':f'eq.{district_id}', 'batch_id':f'eq.{batch["id"]}',
+            'select':'account_number,rows', 'order':'account_number', 'offset':offset, 'limit':1000})
+        if not isinstance(page,list) or not page:
+            raise ValueError('The complete active P reference could not be loaded. Retry before printing.')
+        for group in page:
+            number = group['account_number']
+            if number in accounts or not group['rows']:
+                raise ValueError('The active P reference contains inconsistent account rows.')
+            rows = group['rows']; source_rows += len(rows)
+            names = {r.get(key,'').strip() for r in rows for key in ('DBA','PartyName')}
+            sites = {r.get(key,'').strip() for r in rows for key in ('SitusAddress','PropertyAddress')}
+            accounts[number] = {'names':sorted(names-{''}), 'sites':sorted(sites-{''})}
+        offset += len(page)
+    if len(accounts) != expected or source_rows != summary['source_rows']:
+        raise ValueError('The active P reference count is incomplete. Retry before printing.')
+    reference['accounts'] = accounts
+    return reference
+
+
+def is_current(district_id: str, batch_id: str) -> bool:
+    return bool(_request('GET','active_p_reference_current',params={
+        'district_id':f'eq.{district_id}', 'batch_id':f'eq.{batch_id}', 'select':'batch_id'}))

@@ -45,3 +45,11 @@ The new HTTP tests generate actual XLSX input and check preview/apply/read, reta
 SQL tests require an explicitly named **local disposable** DB on `/tmp`, existing local Supabase roles, a minimal `districts(id uuid primary key)` table with the LCAD UUID, and this migration. They verify actual service-role activation, incomplete batches, idempotency, concurrent stale previews, rollback on injected final pointer-write failure, cross-district RPC rejection, RLS and direct-role privilege restrictions. They do not use a hosted project.
 
 Final local run: **1,026 Python tests passed, 1 existing skip; 43 frontend tests passed**. This includes 4 real PostgreSQL transaction/security tests. Inline frontend JavaScript syntax and `git diff --check` passed. No actual office export was provided for this request, so real-export reconciliation and hosted smoke testing remain rollout checks.
+
+## Shared 1111 reference
+
+The **BPP Intelligence → LCAD Residential 1111 cards** workflow reads the current batch from this same reference list. Admin refreshes automatically become the source for subsequent duplicate checks; there is no second upload or account-data copy. The former `lcad_1111_p_account_reference` table remains untouched for historical compatibility and is no longer read or written by the workflow. Its old preview/apply endpoints return 410 directing users to the shared Admin screen.
+
+`active_p_reference.for_1111` pins the active version and reads all account pages, reconciling unique and source-row counts. It combines DBA/PartyName values and SitusAddress/PropertyAddress observations across every original row, without treating the CRS PrimaryOwner yes/no flag as an identity. Dates are labeled **Imported**; an export as-of date is not fabricated. Incomplete downloads fail closed. Check/print recheck the active batch ID; a refresh invalidates prior checked batches. The server reruns duplicate checking before generating any Word cards, and the UI still requires a sample before batch download.
+
+Regression coverage includes the shared store, multi-page reconciliation, partial-read failure, repeated names/addresses, district isolation, retired upload endpoints, changed references/workbooks, print exclusions, sample gating and user-session changes. No schema migration or backfill is required for this connection.

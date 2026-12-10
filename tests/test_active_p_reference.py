@@ -107,3 +107,36 @@ def test_regular_lcad_user_can_read_but_not_refresh(api,monkeypatch):
     assert client.post('/api/admin/intelligence/active-p-current',json={'access_token':'staff'}).status_code==200
     assert client.post('/api/admin/intelligence/active-p-preview',json={'access_token':'staff','filename':'test.xlsx','file_base64':''}).status_code==403
     assert client.post('/api/admin/intelligence/active-p-apply',json={'access_token':'staff','batch_id':'00000000-0000-0000-0000-000000000001'}).status_code==403
+
+
+def test_shared_1111_adapter_pages_complete_snapshot_and_preserves_duplicate_values(monkeypatch):
+    batch={'id':'version','filename':'full.xlsx','created_at':'2026-12-10T17:00:00Z','activated_at':'2026-12-10T17:01:00Z',
+           'summary':{'tax_year':2027,'unique_accounts':3,'source_rows':4}}
+    groups=[{'account_number':'P1','rows':[{'DBA':'One','PartyName':'Owner One','SitusAddress':'1 Main','PrimaryOwner':'Yes'},
+                                        {'DBA':'Two','PartyName':'Owner Two','PropertyAddress':'2 Main'}]},
+            {'account_number':'P2','rows':[{'DBA':'Other'}]}, {'account_number':'P3','rows':[{'PrimaryOwner':'Yes'}]}]
+    offsets=[]
+    monkeypatch.setattr(ref,'current',lambda _:batch)
+    def read(method,table,params):
+        assert method=='GET' and table=='active_p_reference_accounts'
+        assert params['district_id']=='eq.'+ref.LCAD_ID and params['batch_id']=='eq.version'
+        offsets.append(params['offset'])
+        return groups[params['offset']:params['offset']+2]  # server cap below requested page size
+    monkeypatch.setattr(ref,'_request',read)
+    current=ref.for_1111(ref.LCAD_ID,include_accounts=True)
+    assert offsets==[0,2]
+    assert current['version']=='version' and current['source_as_of'] is None
+    assert current['accounts']['P1']['names']==['One','Owner One','Owner Two','Two']
+    assert current['accounts']['P1']['sites']==['1 Main','2 Main']
+    assert current['accounts']['P3']['names']==[]  # PrimaryOwner yes/no flag is not a name
+    assert current['metrics']['accounts']==3
+
+
+def test_shared_1111_adapter_refuses_incomplete_download_and_foreign_district(monkeypatch):
+    monkeypatch.setattr(ref,'current',lambda _:dict(id='v',filename='x',created_at='date',activated_at='date',
+        summary={'tax_year':2027,'unique_accounts':2,'source_rows':2}))
+    read=Mock(return_value=[]);monkeypatch.setattr(ref,'_request',read)
+    with pytest.raises(ValueError,match='complete'):ref.for_1111(ref.LCAD_ID,include_accounts=True)
+    read.reset_mock()
+    with pytest.raises(ValueError,match='only to LCAD'):ref.for_1111('other',include_accounts=True)
+    read.assert_not_called()
