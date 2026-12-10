@@ -50,6 +50,12 @@ const Lcad1111 = (() => {
         ? referenceLabel(reference)
         : 'No active P-account reference has been loaded. An admin must refresh it in Admin.';
     }
+    byId('tab').addEventListener('click', () => {
+      document.getElementById('intelligence-tab').click();
+      byId('panel').open = true;
+      byId('panel').scrollIntoView({behavior:'smooth',block:'start'});
+      byId('batch-file').focus();
+    });
     byId('panel').addEventListener('toggle', async () => {
       if (!byId('panel').open) return;
       try {
@@ -96,8 +102,12 @@ const Lcad1111 = (() => {
   }
   function session(owner, isLcad) {
     if (owner !== sessionOwner || !isLcad) clearSession?.();
+    const firstAccess = owner !== sessionOwner;
     sessionOwner = owner;
     byId('panel').hidden = !isLcad;
+    byId('tab').hidden = !isLcad;
+    byId('tab').classList.toggle('hidden', !isLcad);
+    if (isLcad && firstAccess) byId('panel').open = true;
   }
   return {configure, session};
 })();

@@ -240,6 +240,7 @@
         <button class="tab-btn active" aria-current="page" data-view="single" type="button">Rendition review</button>
         <a id="commercial-tab" href="/commercial" class="tab-btn" style="text-decoration:none;display:inline-flex;align-items:center">Commercial</a>
         <button id="intelligence-tab" class="tab-btn hidden" data-view="intelligence" type="button">BPP Intelligence</button>
+        <button id="lcad-1111-tab" class="tab-btn hidden" hidden type="button">LCAD 1111 Cards</button>
         <button id="mailing-tab" class="tab-btn hidden" data-view="mailing" type="button">Mailing Address</button>
         <button id="property-tab" class="tab-btn hidden" data-view="property" type="button">Property Lookup</button>
         <button id="readiness-tab" class="tab-btn hidden" data-view="readiness" type="button">Readiness</button>
@@ -687,6 +688,20 @@
       <div id="view-intelligence" class="view">
         <section class="card">
           <h3>BPP Intelligence Queue</h3><div class="button-row" style="margin-bottom:12px"><button id="cad-open-import" type="button">Import accounts</button><span class="subtle">Upload or refresh your county’s BPP account export.</span></div>
+          <details id="lcad-1111-panel" hidden open class="card bpp-data-tools" style="margin-bottom:16px;">
+            <summary><strong>LCAD Residential 1111 cards</strong></summary>
+            <p class="subtle">Upload your residential workbook below to check existing P accounts and download cards.</p>
+            <p id="lcad-1111-reference" role="status"></p>
+            <p class="subtle">Uses the same active P-account list as Admin → Refresh Active P Accounts — LCAD. Future refreshes apply here automatically. Check your workbook again after a refresh.</p>
+            <div class="field"><label for="lcad-1111-batch-file">Residential 1111 workbook</label><input id="lcad-1111-batch-file" type="file" accept=".xlsx"></div>
+            <div class="button-row">
+              <button id="lcad-1111-check" type="button">Check for existing P accounts</button>
+              <button id="lcad-1111-sample" type="button" disabled>Download sample card</button>
+              <button id="lcad-1111-print" type="button" disabled>Download Ready to Print cards</button>
+            </div>
+            <p id="lcad-1111-batch-status" role="status"></p>
+            <div id="lcad-1111-results" style="overflow:auto;max-height:440px"></div>
+          </details>
           <div class="subtle" style="margin-bottom:12px;">Evidence-backed work for review -- possible new businesses, sales-tax closures, and (later) relocations/ownership changes. Every item is a signal for a human to review, never an automatic change to official CAD/appraisal data.</div>
           <details id="completed-card-batch" class="intel-support">
             <summary>Print completed account cards</summary>
@@ -765,19 +780,7 @@
               <div class="button-row"><button id="cad-import-validate" class="secondary hidden" type="button">Check mapping</button><button id="cad-import-save" class="hidden" type="button" disabled>Import mapped records</button></div>
             </details>
           </details>
-          <details id="lcad-1111-panel" hidden class="card bpp-data-tools" style="margin-bottom:16px;">
-            <summary><strong>LCAD Residential 1111 cards</strong></summary>
-            <p id="lcad-1111-reference" role="status"></p>
-            <p class="subtle">Uses the same active P-account list as Admin → Refresh Active P Accounts — LCAD. Future refreshes apply here automatically. Check your workbook again after a refresh.</p>
-            <div class="field"><label for="lcad-1111-batch-file">Residential 1111 workbook</label><input id="lcad-1111-batch-file" type="file" accept=".xlsx"></div>
-            <div class="button-row">
-              <button id="lcad-1111-check" type="button">Check for existing P accounts</button>
-              <button id="lcad-1111-sample" type="button" disabled>Download sample card</button>
-              <button id="lcad-1111-print" type="button" disabled>Download Ready to Print cards</button>
-            </div>
-            <p id="lcad-1111-batch-status" role="status"></p>
-            <div id="lcad-1111-results" style="overflow:auto;max-height:440px"></div>
-          </details>
+
           <div id="intel-list"></div>
         </section>
 
@@ -1012,7 +1015,7 @@
 
   <script src="/frontend/auth-session.js?v=20261029-security1"></script>
   <script src="/frontend/bpp-account-card.js"></script>
-  <script src="/frontend/lcad-1111.js?v=20261210-shared-reference"></script>
+  <script src="/frontend/lcad-1111.js?v=20261210-visible-navigation"></script>
   <script src="/frontend/returned-mail.js?v=20261109research2"></script>
   <script>
     const API_BASE = (() => {
@@ -1215,7 +1218,7 @@
     function renderAuthState() {
       const mustChange = !!appState.auth?.district?.must_change_password;
       const authed = !!(appState.auth && appState.auth.access_token && appState.auth.district) && !mustChange;
-      Lcad1111.session(RenditionSession.identity(), authed && appState.auth.district.district_slug === "lubbock-cad");
+      Lcad1111.session(RenditionSession.identity(), authed && canUseBpp() && appState.auth.district.district_id === "eaf6d75a-6225-4a34-9d32-f372888c0470");
       $("auth-invitation").classList.toggle("hidden", !mustChange);
       if (!appState.auth) {
         document.querySelectorAll(".auth-view").forEach(view => view.classList.toggle("hidden", view.id !== "auth-login"));
