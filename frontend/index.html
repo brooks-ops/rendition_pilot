@@ -240,8 +240,6 @@
         <button class="tab-btn active" aria-current="page" data-view="single" type="button">Rendition review</button>
         <a id="commercial-tab" href="/commercial" class="tab-btn" style="text-decoration:none;display:inline-flex;align-items:center">Commercial</a>
         <button id="intelligence-tab" class="tab-btn hidden" data-view="intelligence" type="button">BPP Intelligence</button>
-        <button id="lcad-1111-tab" class="tab-btn hidden" hidden type="button">LCAD 1111 Cards</button>
-        <button id="lcad-review-tab" class="tab-btn hidden" data-view="lcad-review" type="button">Non-1111 Review</button>
         <button id="mailing-tab" class="tab-btn hidden" data-view="mailing" type="button">Mailing Address</button>
         <button id="property-tab" class="tab-btn hidden" data-view="property" type="button">Property Lookup</button>
         <button id="readiness-tab" class="tab-btn hidden" data-view="readiness" type="button">Readiness</button>
@@ -689,6 +687,17 @@
       <div id="view-intelligence" class="view">
         <section class="card">
           <h3>BPP Intelligence Queue</h3><div class="button-row" style="margin-bottom:12px"><button id="cad-open-import" type="button">Import accounts</button><span class="subtle">Upload or refresh your county’s BPP account export.</span></div>
+      <details id="lcad-review-panel" hidden class="card bpp-data-tools" style="margin-bottom:16px;">
+        <summary><strong>Non-1111 appraiser review</strong></summary>
+        <section class="card">
+          <p class="subtle">Open new-business items from BPP Intelligence, checked against the shared active P-account list. Unknown SIC stays labeled for review; NAICS is shown separately. No accounts are created or changed in CRS.</p>
+          <div class="button-row"><button id="lcad-review-refresh" type="button">Refresh review</button><button id="lcad-review-assign" type="button" class="secondary hidden">Assign reviews by BP code</button></div>
+          <div id="lcad-review-status" role="status" class="subtle"></div>
+          <div id="lcad-review-run" role="status" class="subtle"></div>
+          <div class="field"><label for="lcad-review-filter">Show</label><select id="lcad-review-filter"><option value="review">For appraiser review</option><option value="existing">Strong existing P matches (held)</option><option value="all">All reviewed leads</option></select></div>
+          <div id="lcad-review-results" class="queue-table-wrap"></div>
+        </section>
+      </details>
           <details id="lcad-1111-panel" hidden open class="card bpp-data-tools" style="margin-bottom:16px;">
             <summary><strong>LCAD Residential 1111 cards</strong></summary>
             <p class="subtle">Upload your residential workbook below to check existing P accounts and download cards.</p>
@@ -788,18 +797,6 @@
         </section>
 
 
-      </div>
-
-      <div id="view-lcad-review" class="view">
-        <section class="card">
-          <h3>Non-1111 appraiser review</h3>
-          <p class="subtle">Open new-business items from BPP Intelligence, checked against the shared active P-account list. Unknown SIC stays labeled for review; NAICS is shown separately. No accounts are created or changed in CRS.</p>
-          <div class="button-row"><button id="lcad-review-refresh" type="button">Refresh review</button><button id="lcad-review-assign" type="button" class="secondary hidden">Assign reviews by BP code</button></div>
-          <div id="lcad-review-status" role="status" class="subtle"></div>
-          <div id="lcad-review-run" role="status" class="subtle"></div>
-          <div class="field"><label for="lcad-review-filter">Show</label><select id="lcad-review-filter"><option value="review">For appraiser review</option><option value="existing">Strong existing P matches (held)</option><option value="all">All reviewed leads</option></select></div>
-          <div id="lcad-review-results" class="queue-table-wrap"></div>
-        </section>
       </div>
 
       <div id="view-mailing" class="view">
@@ -1031,7 +1028,7 @@
   <script src="/frontend/auth-session.js?v=20261029-security1"></script>
   <script src="/frontend/bpp-account-card.js"></script>
   <script src="/frontend/lcad-review.js?v=20261210-review1"></script>
-  <script src="/frontend/lcad-1111.js?v=20261210-download2"></script>
+  <script src="/frontend/lcad-1111.js?v=20261210-nested3"></script>
   <script src="/frontend/returned-mail.js?v=20261109research2"></script>
   <script>
     const API_BASE = (() => {
@@ -1235,7 +1232,7 @@
       const mustChange = !!appState.auth?.district?.must_change_password;
       const authed = !!(appState.auth && appState.auth.access_token && appState.auth.district) && !mustChange;
       Lcad1111.session(RenditionSession.identity(), authed && canUseBpp() && appState.auth.district.district_id === "eaf6d75a-6225-4a34-9d32-f372888c0470");
-      $('lcad-review-tab').classList.toggle('hidden', !(authed && canUseBpp() && appState.auth.district.district_id === 'eaf6d75a-6225-4a34-9d32-f372888c0470'));
+      $('lcad-review-panel').hidden = !(authed && canUseBpp() && appState.auth.district.district_id === 'eaf6d75a-6225-4a34-9d32-f372888c0470');
       LcadReview.session(RenditionSession.identity(),authed && canUseBpp() && appState.auth.district.district_id === 'eaf6d75a-6225-4a34-9d32-f372888c0470');
       $("auth-invitation").classList.toggle("hidden", !mustChange);
       if (!appState.auth) {
@@ -1293,6 +1290,7 @@
     }
 
     function setupTabs() {
+      $('lcad-review-panel').addEventListener('toggle', () => { if ($('lcad-review-panel').open && !$('lcad-review-panel').hidden && canUseBpp()) LcadReview.load(); });
       document.querySelectorAll(".tab-btn[data-view]").forEach((button) => {
         button.addEventListener("click", () => {
           document.querySelectorAll(".tab-btn").forEach((item) => item.classList.remove("active"));
@@ -1304,7 +1302,7 @@
           document.querySelectorAll(".bpp-navigation [data-view]").forEach(item => item.setAttribute("aria-current", item === button ? "page" : "false"));
           if (button.dataset.view === "admin" && appState.auth?.district?.role === "admin") { refreshDistrictUsers(); refreshActivityAnalytics(); loadActivePReference(); }
           if (button.dataset.view === "intelligence" && canUseBpp()) refreshIntelligenceQueue();
-          if (button.dataset.view === "lcad-review" && canUseBpp()) LcadReview.load();
+
           if (button.dataset.view === "mailing" && canUseBpp()) refreshMailingQueue();
           if (button.dataset.view === "readiness" && appState.auth?.district?.role === "admin") refreshReadiness().catch((error) => showFlash(error.message, "error"));
         });
@@ -2446,7 +2444,7 @@
         const result=await cadApi('item',{source_table:'bpp_intelligence_items',item_id:id});
         appState.lcadReviewItems=(appState.lcadReviewItems||[]).filter(i=>i.id!==id).concat([result.item]);
         appState.intelligence.items=(appState.intelligence.items||[]).map(i=>i.id===id&&i.source_table==='bpp_intelligence_items'?result.item:i);
-        openIntelligenceDetail(id,'bpp_intelligence_items');
+        openIntelligenceDetail(id,'bpp_intelligence_items',true);
       }});
     Lcad1111.configure({api:cadApi,read:toBase64,download:downloadBase64,escape:cadHtml,identity:()=>RenditionSession.identity()});
     ReturnedMail.configure({api:cadApi,identity:()=>RenditionSession.identity(),selected:()=>appState.intelligence.selected,
@@ -2958,7 +2956,8 @@
     }
     setInterval(()=>{if(appState.intelligence.selected||$('view-intelligence').classList.contains('active')||$('view-mailing').classList.contains('active'))refreshIntelWork();},30000);
 
-    function openIntelligenceDetail(itemId, sourceTable) {
+    function openIntelligenceDetail(itemId, sourceTable, fromLcadReview = false) {
+      appState.lcadReviewing = fromLcadReview;
       const item = findIntelligenceItem(itemId, sourceTable);
       if (!item) return;
       if(ReturnedMail.isSaving())return;
@@ -3058,7 +3057,7 @@
       const item = appState.intelligence.selected;
       if (!item || appState.intelligence.saving) return;
       const prefix=$('view-mailing').classList.contains('active')?'mailing':'intel';
-      const lcadReviewing=$('view-lcad-review').classList.contains('active');
+      const lcadReviewing=appState.lcadReviewing === true;
       const previous=[...(lcadReviewing?LcadReview.visibleItems():prefix==='mailing'?appState.mailingIntelligence.items:appState.intelligence.items)];
       const statusEl = $("intel-detail-status");
       if (path.endsWith("/resolve") && !extraPayload.resolution) {
@@ -3080,7 +3079,7 @@
         } else { closeIntelligenceDetail(); showFlash(data.warning || (path.endsWith("/dismiss") ? "Item moved to the Resolved folder as dismissed." : (path.endsWith("/reopen")?"Review reopened and returned to Active.":"Account moved to the Resolved folder.")),data.warning?"warn":"success"); }
         try { await Promise.all([refreshIntelligenceQueue(),refreshMailingQueue()]);
           if(lcadReviewing && !(await LcadReview.load()))throw new Error('Review refresh failed');
-          if(advance){const items=lcadReviewing?LcadReview.visibleItems():prefix==='mailing'?appState.mailingIntelligence.items:appState.intelligence.items;const next=nextReview(items,item,previous);if(next)openIntelligenceDetail(next.id,next.source_table);else showFlash('Saved. No more available accounts match your active filters.','success');}
+          if(advance){const items=lcadReviewing?LcadReview.visibleItems():prefix==='mailing'?appState.mailingIntelligence.items:appState.intelligence.items;const next=nextReview(items,item,previous);if(next)openIntelligenceDetail(next.id,next.source_table,lcadReviewing);else showFlash('Saved. No more available accounts match your active filters.','success');}
         }
         catch { showFlash("Your review was saved. Refresh the queue to see the latest status.","warn"); }
       } catch(error) { statusEl.textContent=error.message; statusEl.className="status error"; }

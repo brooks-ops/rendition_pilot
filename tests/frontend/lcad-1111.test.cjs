@@ -38,9 +38,13 @@ test('no printable rows and a changed user keep print controls blocked',async()=
  f.switchUser();assert.equal(f.el('panel').hidden,true);assert.equal(f.el('batch-file').value,'');assert.equal(f.el('print').disabled,true);
 });
 
-test('LCAD gets a visible sidebar shortcut opening the card tool and focusing its workbook',()=>{
- const f=fixture();assert.equal(f.el('tab').hidden,false);assert.equal(f.el('panel').hidden,false);assert.equal(f.el('panel').open,true);
- f.el('panel').open=false;f.el('tab').listeners.click();
- assert.equal(f.el('panel').open,true);assert.equal(f.el('panel').scrolled,true);assert.equal(f.el('batch-file').focused,true);
- f.switchUser();assert.equal(f.el('tab').hidden,true);assert.equal(f.el('panel').hidden,true);
+test('LCAD card tools stay inside BPP Intelligence without sidebar shortcuts',()=>{
+ const f=fixture();assert.equal(f.el('panel').hidden,false);assert.equal(f.el('panel').open,true);
+ f.switchUser();assert.equal(f.el('panel').hidden,true);
+ const html=fs.readFileSync('frontend/index.html','utf8');
+ assert.ok(!html.includes('id="lcad-1111-tab"'));
+ assert.ok(!html.includes('id="lcad-review-tab"'));
+ assert.ok(!html.includes('id="view-lcad-review"'));
+ const start=html.indexOf('id="view-intelligence"'),end=html.indexOf('id="view-mailing"');
+ for(const id of ['lcad-review-panel','lcad-1111-panel'])assert.ok(html.indexOf('id="'+id+'"')>start && html.indexOf('id="'+id+'"')<end);
 });
