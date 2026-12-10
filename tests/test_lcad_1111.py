@@ -113,3 +113,25 @@ class Lcad1111Test(TestCase):
             db.reset_mock()
             with self.assertRaises(HTTPException) as denied:main.lcad_1111_workspace('status',req())
             self.assertEqual(denied.exception.status_code,403);db.assert_not_called()
+
+
+def test_large_card_batch_does_not_keep_all_word_tables_in_memory():
+    import json
+    import subprocess
+    import sys
+    import pytest
+    if sys.platform not in {'darwin','linux'}:pytest.skip('Uses POSIX peak memory accounting')
+    code='''import json,resource,sys
+from backend import main
+from app.comptroller.lcad_1111 import render_cards
+from tests.test_lcad_1111 import card
+unit=1024*1024 if sys.platform=='darwin' else 1024
+before=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/unit
+data=render_cards([card(OPERATING_NAME='BATCH TEST') for _ in range(218)])
+after=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/unit
+print(json.dumps({'bytes':len(data),'extra_mb':after-before}))
+'''
+    result=subprocess.run([sys.executable,'-c',code],capture_output=True,text=True,check=True,timeout=45)
+    metrics=json.loads(result.stdout.strip().splitlines()[-1])
+    assert metrics['bytes']>100000
+    assert metrics['extra_mb']<100  # old all-tables DOM added over 1 GB

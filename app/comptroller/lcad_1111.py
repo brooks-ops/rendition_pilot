@@ -237,15 +237,14 @@ def render_cards(rows, *, sample=False):
         for child in list(body):
             if child is not section:
                 body.remove(child)
-        if sample:
-            p = etree.Element(w+'p')
-            etree.SubElement(etree.SubElement(p, w+'r'), w+'t').text = 'SAMPLE — DO NOT ENTER'
-            section.addprevious(p)
-        for index, source in enumerate(rows):
-            if index:
-                p = etree.Element(w+'p')
-                etree.SubElement(etree.SubElement(p, w+'r'), w+'br', {w+'type': 'page'})
-                section.addprevious(p)
+        # Serialize the outer document once, then stream one table at a time
+        # into the ZIP. Keeping hundreds of filled table trees in the body
+        # exceeded 1 GB for a 218-card batch on the 512-MB web instance.
+        marker=etree.Comment('RENDITION_CARD_STREAM')
+        section.addprevious(marker)
+        prefix,found,suffix=etree.tostring(root,encoding='UTF-8',xml_declaration=True).partition(b'<!--RENDITION_CARD_STREAM-->')
+        if not found:raise ValueError('The Word template cannot be prepared.')
+        def card_bytes(source):
             row = {**source, 'Nwyr': str(YEAR), 'SIC': '1111',
                    'Appraiser': source['Appraiser'].upper(),
                    'Appraiser_Initials': INITIALS[source['Appraiser'].upper()]}
@@ -257,8 +256,8 @@ def render_cards(rows, *, sample=False):
                 elif re.fullmatch(r'\d{8}', raw):
                     row[field] = f'{int(raw[4:6])}/{int(raw[6:])}/{raw[:4]}'
             card = deepcopy(table)
-            _fill_card(card, row, w)
-            section.addprevious(card)
+            _fill_card(card,row,w)
+            return etree.tostring(card,encoding='UTF-8',with_tail=False)
         settings = etree.fromstring(template.read('word/settings.xml'))
         for node in settings.findall(w+'mailMerge'):
             settings.remove(node)
@@ -266,7 +265,20 @@ def render_cards(rows, *, sample=False):
         with ZipFile(output, 'w', compression=8) as file:
             for item in template.infolist():
                 if item.filename == 'word/document.xml':
-                    payload = etree.tostring(root, encoding='UTF-8', xml_declaration=True)
+                    with file.open(item,'w',force_zip64=len(rows)*len(template.read('word/document.xml')) > (1 << 31)) as stream:
+                        stream.write(prefix)
+                        if sample:
+                            p=etree.Element(w+'p',nsmap=root.nsmap)
+                            etree.SubElement(etree.SubElement(p,w+'r'),w+'t').text='SAMPLE — DO NOT ENTER'
+                            stream.write(etree.tostring(p,encoding='UTF-8'))
+                        for index,source in enumerate(rows):
+                            if index:
+                                p=etree.Element(w+'p',nsmap=root.nsmap)
+                                etree.SubElement(etree.SubElement(p,w+'r'),w+'br',{w+'type':'page'})
+                                stream.write(etree.tostring(p,encoding='UTF-8'))
+                            stream.write(card_bytes(source))
+                        stream.write(suffix)
+                    continue
                 elif item.filename == 'word/settings.xml':
                     payload = etree.tostring(settings, encoding='UTF-8', xml_declaration=True)
                 elif item.filename == 'word/_rels/settings.xml.rels':
