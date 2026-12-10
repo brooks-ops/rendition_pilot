@@ -690,7 +690,7 @@
       <details id="lcad-review-panel" hidden class="card bpp-data-tools" style="margin-bottom:16px;">
         <summary><strong>Non-1111 account check and appraiser review</strong></summary>
         <p>1. Upload your non-1111 Excel workbook. 2. Check it against active P accounts. 3. Review duplicates and the businesses needing appraiser review.</p>
-        <p class="subtle">Uses the same active P-account list as the 1111 tool. Same workbook columns: OWNER_NAME, OPERATING_NAME, OP_ADDRESS, OP_CITY, OP_STATE, OP_ZIP, SIC and LINK_. Linked parcels supply verified TUG, map, neighborhood and BP suggestions. Missing SIC and uncertain matches stay flagged for review.</p>
+        <p class="subtle">Uses the same active P-account list as the 1111 tool. Same workbook columns: OWNER_NAME, OPERATING_NAME, OP_ADDRESS, OP_CITY, OP_STATE, OP_ZIP, SIC and LINK_. R accounts are matched to the main building address, including businesses with suite or building numbers. Parcel records supply TUG, map, neighborhood and BP suggestions. P-account duplicate checks still distinguish suites. Missing SIC and uncertain matches stay flagged for review.</p>
         <div class="field"><label for="lcad-review-upload-file">Non-1111 review workbook</label><input id="lcad-review-upload-file" type="file" accept=".xlsx"></div>
         <div class="button-row"><button id="lcad-review-upload-check" type="button">Check for existing P accounts</button><button id="lcad-review-upload-send" type="button" hidden disabled>Send review accounts to BP appraisers</button><button id="lcad-review-upload-download" type="button" class="secondary" disabled>Download checked results for Excel</button></div>
         <p id="lcad-review-upload-status" role="status"></p><p id="lcad-review-upload-send-status" role="status"></p>
@@ -1038,7 +1038,7 @@
   <script src="/frontend/auth-session.js?v=20261029-security1"></script>
   <script src="/frontend/bpp-account-card.js?v=20261210-appraiser-fields"></script>
   <script src="/frontend/lcad-review.js?v=20261210-review1"></script>
-  <script src="/frontend/lcad-review-upload.js?v=20261210-upload2"></script>
+  <script src="/frontend/lcad-review-upload.js?v=20261210-building3"></script>
   <script src="/frontend/lcad-1111.js?v=20261210-nested3"></script>
   <script src="/frontend/returned-mail.js?v=20261109research2"></script>
   <script>

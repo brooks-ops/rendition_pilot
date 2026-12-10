@@ -40,7 +40,7 @@ def test_only_current_linked_parcel_matching_situs_supplies_bp_and_codes():
     rows,_=classify([card(SIC='2222')],parcels={'R123':prop})
     assert (rows[0]['bp_code'],rows[0]['appraiser_initials'],rows[0]['target_user_id'])==('BP1','JPS','james')
     assert rows[0]['map_id']=='M1'
-    for change in [{'tax_year':2026},{'situs_address_raw':'900 OTHER ST'},{'situs_address_raw':'81 FIRST ST STE 9'},{'situs_city':'DALLAS'}]:
+    for change in [{'tax_year':2026},{'situs_address_raw':'900 OTHER ST'},{'situs_city':'DALLAS'}]:
         rows,_=classify([card(SIC='2222',Appraiser='BP4')],parcels={'R123':{**prop,**change}})
         assert rows[0]['bp_code'] is None and rows[0]['tug'] is None
 
@@ -69,8 +69,8 @@ def test_ambiguous_duplicate_r_parcels_are_not_silently_overwritten(monkeypatch)
     monkeypatch.setattr(ref,'for_1111',lambda *a,**k:{'version':'v','accounts':{}})
     monkeypatch.setattr(ref,'is_current',lambda *a:True)
     monkeypatch.setattr(upload.bpp_assignments,'eligible_roster',lambda _:roster)
-    prop={'real_account_number':'R123','tax_year':2027,'situs_address_raw':'81 FIRST ST STE 5','situs_city':'LUBBOCK','situs_zip':'79401','tug':'4','neighborhood':'0018','map_id':'M'}
-    monkeypatch.setattr(upload.lcad_review,'_request',lambda *a,**k:[prop,prop])
+    prop={'id':'prop','real_account_number':'R123','tax_year':2027,'situs_address_raw':'81 FIRST ST STE 5','situs_city':'LUBBOCK','situs_zip':'79401','tug':'4','neighborhood':'0018','map_id':'M'}
+    monkeypatch.setattr(upload.lcad_review,'_request',lambda *a,**k:[prop,{**prop,'id':'other-prop','real_account_number':'R123'}])
     result=upload.check(context,excel([card(SIC='2222')]))
     assert result['rows'][0]['bp_code'] is None
 
@@ -150,3 +150,55 @@ def test_missing_link_can_resolve_from_unique_current_situs_without_trusting_upl
     monkeypatch.setattr(upload.lcad_review,'_request',lambda *a,**k:[prop])
     result=upload.check(context,excel([card(SIC='2222',LINK_='',Appraiser='BP4')]))
     assert result['rows'][0]['r_account']=='R123' and result['rows'][0]['bp_code']=='BP1'
+
+
+@pytest.mark.parametrize('situs',[
+    '2807 42ND ST STE 200','2807 42 ST SUITE #200','2807 42ND ST BLDG A STE 200',
+    '2807 42ND ST, BUILDING A, SUITE 200','2807 42ND ST #200',
+])
+def test_parent_building_r_match_ignores_tenant_units_but_p_duplicate_check_does_not(situs):
+    parcel={'id':'live-example','tax_year':2027,'real_account_number':'R100000',
+        'situs_address_raw':'2807 42ND ST, LUBBOCK, TX 79413','situs_city':None,'situs_zip':'79413',
+        'tug':'TUG1','map_id':'137','neighborhood':'0309'}
+    rows,_=classify([card(SIC='2222',OP_ADDRESS=situs,OP_ZIP='79413',LINK_='R100000')],parcels={'R100000':parcel})
+    assert rows[0]['r_account']=='R100000' and rows[0]['map_id']=='137'
+    accounts={'P1':{'names':['LEMONS LLC'],'sites':['2807 42ND ST STE 300, LUBBOCK TX 79413']}}
+    rows,_=classify([card(SIC='2222',OP_ADDRESS=situs,OP_ZIP='79413',LINK_='R100000')],accounts,{'R100000':parcel})
+    assert rows[0]['status']!=upload.shared.EXISTS
+
+
+def test_numbered_street_search_includes_the_actual_cad_ordinal_spelling():
+    assert upload.parcel_search_bases({'OP_ADDRESS':'2807 42 ST BLDG A STE 200'})=={'2807 42 STREET','2807 42ND STREET'}
+    assert '123 EAST 11TH STREET' in upload.parcel_search_bases({'OP_ADDRESS':'123 E 11 ST SUITE 2'})
+    assert '123 21ST STREET' in upload.parcel_search_bases({'OP_ADDRESS':'123 21 ST'})
+
+
+def test_blank_locality_does_not_discard_unique_main_building_but_conflicts_still_do():
+    row=card(SIC='2222',OP_ADDRESS='100 MAIN ST STE 200',OP_CITY='',OP_ZIP='')
+    prop={'tax_year':2027,'situs_address_normalized':'100 MAIN STREET','situs_city':None,'situs_zip':None}
+    assert upload.parcel_matches(row,prop)
+    assert not upload.parcel_matches({**row,'OP_CITY':'LUBBOCK'},{**prop,'situs_city':'SLATON'})
+    assert not upload.parcel_matches(row,{**prop,'tax_year':2026})
+
+
+def test_failed_provided_link_is_researched_by_main_address_and_alias_pages_are_deduplicated(monkeypatch):
+    from app.comptroller.lcad_access import OWNER_USER_ID
+    context=replace(make_district(),district_id=ref.LCAD_ID,user_id=OWNER_USER_ID);j,_,roster=inputs()
+    monkeypatch.setattr(upload.lcad_review,'get_jurisdiction_by_district_id',lambda _:j)
+    monkeypatch.setattr(ref,'for_1111',lambda *a,**k:{'version':'v','accounts':{}})
+    monkeypatch.setattr(ref,'is_current',lambda *a:True)
+    monkeypatch.setattr(upload.bpp_assignments,'eligible_roster',lambda _:roster)
+    prop={'id':'actual','real_account_number':'R100000','tax_year':2027,'situs_address_raw':'2807 42ND ST, LUBBOCK, TX 79413',
+        'situs_city':None,'situs_zip':'79413','tug':'TUG1','neighborhood':'0018','map_id':'137'}
+    calls=[]
+    def request(*a,params):
+        calls.append(params)
+        if 'or' not in params:return []
+        assert '2807 42ND STREET' in params['or']
+        return [prop,prop]
+    monkeypatch.setattr(upload.lcad_review,'_request',request)
+    result=upload.check(context,excel([card(SIC='2222',LINK_='R999999',OP_ADDRESS='2807 42ND ST BLDG A STE 200',OP_ZIP='79413')]))
+    row=result['rows'][0]
+    assert row['r_account']=='R100000' and row['provided_r_account']=='R999999'
+    assert row['parcel_match_basis']=='MAIN_BUILDING_ADDRESS'
+    assert row['bp_code']=='BP1' and row['appraiser_initials']=='JPS'
