@@ -120,12 +120,14 @@ and does not open the print dialog automatically. **Save draft** and **Complete 
 print later** still use the existing reservations, audit, completion and batch
 printing endpoints. No schema migration is required.
 
-Individual and completed-batch output now accepts a reviewed SIC 1111 card when
-its server-recorded workbook evidence includes the reference version, file hash
-and a non-exact duplicate result. This fixes the old unconditional SIC 1111
-printing block for delivered review tasks. Cards without that recorded duplicate
-check retain the workbook-check requirement. This is a prior workbook check,
-not a claim that the reference remains current or that a possible match is clear.
+Appraiser cards can save, complete and print for any entered SIC, including
+1111. A legacy assignment or manually entered SIC does not need workbook-import
+metadata. Import-only duplicate checks remain on the separate 1111 workbook
+check/sample/print flow; they must never block the manual appraiser worksheet.
+Existing P-account warnings remain visible for the appraiser to investigate.
+The server's `review_duplicate_checked` metadata describes a recorded workbook
+check only; it is not a prerequisite for manual card output or proof of current
+reference freshness.
 
 Verification: frontend regression tests cover required entries, retained fields,
 print ordering, failure recovery and 1111 checks. A headless-browser synthetic

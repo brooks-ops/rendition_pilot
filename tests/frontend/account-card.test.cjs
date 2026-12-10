@@ -2,17 +2,17 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
-const source=fs.readFileSync('frontend/bpp-account-card.js','utf8').replace('return {load,reset,eligible,auto,access,','return {save,finish,render,printHtml,needsLcadBatch,attachPrintConfirmation,_setup:(s)=>Object.assign(state,s),load,reset,eligible,auto,access,');
+const source=fs.readFileSync('frontend/bpp-account-card.js','utf8').replace('return {load,reset,eligible,auto,access,','return {save,finish,render,printHtml,attachPrintConfirmation,_setup:(s)=>Object.assign(state,s),load,reset,eligible,auto,access,');
 function fixture(fail=false,completeFail=false){
-  const status={},reserve={},note={},fields=[{dataset:{cardField:'business_name'},value:'Business <One>'}];
-  const root={addEventListener(){},querySelectorAll:s=>s==='[data-card-field]'?fields:[],querySelector:s=>s==='[data-card-status]'?status:s==='[data-card-reserve]'?reserve:note};
+  const status={},reserve={},note={},rows=[],fields=[{dataset:{cardField:'business_name'},value:'Business <One>'}];
+  const root={addEventListener(){},querySelectorAll:s=>s==='[data-card-field]'?fields:s==='[data-card-segment]'?rows:[],querySelector:s=>s==='[data-card-status]'?status:s==='[data-card-reserve]'?reserve:note};
   let printCalls=0;const popup={print(){printCalls++;},closed:false,document:{querySelectorAll:()=>[],body:{},write(html){this.html=html;},close(){}},close(){this.closed=true;}};
   const context={document:{getElementById:()=>root},window:{open:()=>popup},console};
   vm.createContext(context);vm.runInContext(source+';globalThis.api=BppAccountCard;',context);
   const item={id:'1',source_table:'bpp_intelligence_items',work_claim:{mine:true},status:'NEW'};
   let saves=0,completions=0;
   context.api._setup({seq:1,dirty:true,card:{version:0,sections:[],data:{},district_name:'LCAD'},options:{selected:()=>item,complete:async i=>{assert.equal(i.id,'1');completions++;if(completeFail)throw Error('Completion failed');},send:async()=>{saves++;if(fail)throw Error('Save failed');return {version:1,saved_at:'2026-10-28T12:00:00Z'};}}});
-  return {api:context.api,popup,status,root,fields,item,printCalls:()=>printCalls,saves:()=>saves,completions:()=>completions};
+  return {api:context.api,popup,status,root,fields,rows,item,printCalls:()=>printCalls,saves:()=>saves,completions:()=>completions};
 }
 test('finish saves first and exports a saved, escaped worksheet',async()=>{
   const f=fixture();await f.api.finish();assert.equal(f.saves(),1);assert.equal(f.api.isDirty(),false);
@@ -66,10 +66,20 @@ test('required appraisal blanks prevent completion and retain draft values',asyn
  await f.api.finish();assert.equal(f.saves(),0);assert.equal(f.completions(),0);assert.equal(f.printCalls(),0);assert.match(f.status.textContent,/Enter value/);
 });
 
-test('1111 review output respects the recorded duplicate check for individual and batch printing',()=>{
- const f=fixture();const data={business_name:'Reviewed 1111',sic:'1111',segments:[]};const card={profile:'lcad',data,sections:[{title:'Business',fields:[{name:'business_name',label:'Business'}]}],district_name:'LCAD'};
- assert.equal(f.api.needsLcadBatch(card,data),true);assert.throws(()=>f.api.batchPrint([card]),/duplicate check/);
- card.review_duplicate_checked=true;assert.equal(f.api.needsLcadBatch(card,data),false);f.api.batchPrint([card]);assert.match(f.popup.document.html,/Reviewed 1111/);
+test('legacy completed 1111 cards can batch print without workbook-only metadata',()=>{
+ const f=fixture();const data={business_name:'Reviewed 1111',sic:'1111',segments:[]};const card={profile:'lcad',data,sections:[],district_name:'LCAD'};
+ f.api.batchPrint([card]);assert.match(f.popup.document.html,/Reviewed 1111/);
+});
+
+for(const action of ['save','finish','later'])test(`1111 appraiser ${action} works without import-only duplicate tags`,async()=>{
+ const f=fixture();f.fields.push({dataset:{cardField:'sic'},value:'1111'},{dataset:{cardField:'legal_description'},value:'Verified legal'});
+ const values={flat_value:'0',valuation_method:'C',type_code:'F',appraisal_method:''};
+ f.rows.push({querySelector(selector){return {value:values[selector.match(/data-segment-field="([^"]+)"/)[1]]};}});
+ f.api._setup({card:{profile:'lcad',version:0,sections:[],data:{},district_name:'LCAD',appraiser_entry_required:true}});
+ if(action==='save')assert.equal(await f.api.save(),true);else await f.api.finish(action==='later');
+ assert.equal(f.saves(),1);assert.equal(f.completions(),action==='save'?0:1);assert.equal(f.printCalls(),action==='finish'?1:0);
+ assert.doesNotMatch(f.status.textContent||'',/duplicate check/);
+ if(action==='finish')assert.match(f.popup.document.html,/1111/);
 });
 
 test('output uses every filled field, escapes values and omits unused valuation rows',()=>{

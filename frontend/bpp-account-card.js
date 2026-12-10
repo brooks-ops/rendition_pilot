@@ -78,10 +78,7 @@ const BppAccountCard = (() => {
     } catch(error) { if(seq===state.seq)message(error.message,true);return false; }
     finally { if(seq===state.seq){state.saving=false;access();} }
   }
-  const needsLcadBatch = (card, data) => card?.profile === 'lcad' && String(data?.sic || '').trim() === '1111' && !card.review_duplicate_checked;
-  const batchMessage = 'This 1111 card needs a duplicate check. Use the 1111 workbook in BPP Intelligence before printing.';
   function print(existingWindow, savedOnly=false) {
-    if(state.card && needsLcadBatch(state.card,savedOnly?state.card.data:read())){existingWindow?.close();message(batchMessage,true);return;}
     if(!state.card)return;const c=state.card,d=savedOnly?c.data:read(),win=existingWindow||window.open('','_blank');if(!win){message('Allow pop-ups to print this card.',true);return;}
     win.document.write(printHtml(c,d,state.dirty));win.document.close();win.document.querySelectorAll('[data-print-card]').forEach(button=>button.onclick=()=>win.print());
     if(!state.dirty&&c.version>0&&state.options.confirmPrinted){const id=state.options.selected().id,version=c.version,confirm=state.options.confirmPrinted;attachPrintConfirmation(win,()=>confirm(id,version));}
@@ -113,7 +110,6 @@ const BppAccountCard = (() => {
   }
   function batchPrint(cards,confirmPrinted) {
     if(!cards.length)return;
-    if(cards.some(card=>needsLcadBatch(card,card.data)))throw Error(batchMessage);
     const win=window.open('','_blank');if(!win)throw Error('Allow pop-ups to print the selected cards.');
     const documents=cards.map(c=>printHtml(c,c.data));
     const head=documents[0].split('<body>')[0].replace(/<title>.*?<\/title>/,'<title>Completed account cards</title>');
@@ -129,7 +125,6 @@ const BppAccountCard = (() => {
         message('Enter value, valuation method, legal description, type code and SIC before finishing. You can save a draft at any time.',true);return;
       }
     }
-    if(!defer && needsLcadBatch(state.card,read())){message(batchMessage,true);return;}
     const seq=state.seq,options=state.options,item=options.selected(),win=defer?null:window.open('','_blank');
     if(!defer&&!win){message('Allow pop-ups to finish and print this card.',true);return;}
     if(win)win.document.body.textContent='Saving account card…';
