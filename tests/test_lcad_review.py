@@ -67,7 +67,7 @@ def test_assignment_run_preserves_started_existing_and_unmapped_items(monkeypatc
     monkeypatch.setattr(review,'prepare',lambda _:dict(reference={'version':'v'},rows=rows))
     writes=[]
     def store(method,table,params=None,payload=None):
-        if method=='GET':return [{'reference_version':'v'}]
+        if method=='GET':return [{'reference_version':'v'}] if table=='lcad_bpp_review_runs' else []
         writes.append(payload);return []
     monkeypatch.setattr(review,'_request',store)
     monkeypatch.setattr(review.bpp_work_claims,'claims',lambda _: {})
@@ -112,3 +112,13 @@ def test_prepare_applies_database_assignment_filter_and_rejects_foreign_rows(mon
     result=review.prepare(context)
     assert listing.call_args.kwargs['assigned_to']==context.user_id
     assert len(result['rows'])==1 and len(result['items'])==1
+
+
+def test_transient_network_failure_retries_without_hiding_permission_failures(monkeypatch):
+    import requests
+    monkeypatch.setattr(review.time,'sleep',lambda _:None)
+    op=Mock(side_effect=[requests.ReadTimeout('temporary'),{'ok':True}])
+    assert review._retry(op)=={'ok':True} and op.call_count==2
+    denied=Mock(side_effect=ValueError('permission'))
+    with pytest.raises(ValueError):review._retry(denied)
+    assert denied.call_count==1

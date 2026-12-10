@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');
 function fixture(){
- const elements=new Map();const byId=id=>{if(!elements.has(id))elements.set(id,{disabled:false,hidden:false,open:false,classList:{toggle(){}},click(){this.clicked=true;},scrollIntoView(){this.scrolled=true;},focus(){this.focused=true;},value:'',files:[],textContent:'',innerHTML:'',listeners:{},addEventListener(event,fn){this.listeners[event]=fn;},replaceChildren(){this.innerHTML='';}});return elements.get(id);};
+ const elements=new Map();const byId=id=>{if(!elements.has(id))elements.set(id,{disabled:false,hidden:false,open:false,dataset:{},removeAttribute(){},classList:{toggle(){}},click(){this.clicked=true;},scrollIntoView(){this.scrolled=true;},focus(){this.focused=true;},value:'',files:[],textContent:'',innerHTML:'',listeners:{},addEventListener(event,fn){this.listeners[event]=fn;},replaceChildren(){this.innerHTML='';}});return elements.get(id);};
  const context={document:{getElementById:byId},console};vm.createContext(context);vm.runInContext(fs.readFileSync('frontend/lcad-1111.js','utf8')+';this.workflow=Lcad1111;',context);
  let version='v1',rows=[{sheet:'1111',row:2,name:'Example',situs:'1 Main',status:'Ready to Print',p_accounts:[],reason:''}],owner='admin';const calls=[],downloads=[];
  context.workflow.configure({api:async(action,payload)=>{

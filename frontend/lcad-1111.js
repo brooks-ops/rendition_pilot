@@ -27,13 +27,20 @@ const Lcad1111 = (() => {
       if (!file || file.size > 32 * 1024 * 1024) throw new Error('Choose an Excel workbook up to 32 MB.');
       return (await read(file)).split(',')[1];
     }
+    function clearDownload() {
+      const link=byId('download');
+      if(link.dataset.downloadUrl)URL.revokeObjectURL(link.dataset.downloadUrl);
+      delete link.dataset.downloadUrl;link.hidden=true;link.removeAttribute('href');
+    }
     function resetBatch() {
+      clearDownload();
       checkedBatch = null;
       sampleDownloaded = false;
       readyCount = 0;
       byId('sample').disabled = byId('print').disabled = true;
       byId('results').replaceChildren();
       byId('batch-status').textContent = '';
+      byId('download-help').textContent='Check the workbook, then download a sample card to enable the full batch.';
     }
     clearSession = () => {
       resetBatch();
@@ -83,21 +90,25 @@ const Lcad1111 = (() => {
         rows.map(row => '<tr>' + [row.sheet + ' / ' + row.row, row.name, row.situs, row.status, row.p_accounts.join(', '), row.reason]
           .map(value => '<td>' + escape(value) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
       byId('sample').disabled = readyCount === 0;
+      byId('download-help').textContent=readyCount ? `${readyCount} cards are eligible. Download a sample first to enable the full batch.` : 'No cards are Ready to Print. Review the held rows below; they will not be included in a download.';
     });
     for (const id of ['sample', 'print']) byId(id).onclick = () => execute(byId(id), byId('batch-status'), async () => {
-      if (!checkedBatch || (id === 'print' && !sampleDownloaded)) return;
+      if (!checkedBatch) {byId('batch-status').textContent='Check the workbook before preparing a download.';return;}
+      if (id === 'print' && !sampleDownloaded) {byId('batch-status').textContent='Download the sample card first to enable the full batch.';return;}
+      byId('batch-status').textContent='Preparing the Word file… This may take a few seconds.';
       const checked = checkedBatch;
       const sample = id === 'sample';
       const result = await call('print', {...checked, sample});
       if (checked !== checkedBatch) return;
       download(result.document_base64, sample ? 'LCAD_1111_Sample.docx' : 'LCAD_1111_Ready_to_Print.docx',
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',byId('download'));
       if (sample) {
         sampleDownloaded = true;
         byId('print').disabled = false;
+        byId('download-help').textContent='Sample prepared. If it did not download, use the Save Word file link below. Then check the sample and download the full batch.';
       }
-      byId('batch-status').textContent = sample ? 'Sample downloaded. Compare it with the field worksheet before downloading the batch.'
-        : `Downloaded ${result.count} Ready to Print cards.`;
+      byId('batch-status').textContent = sample ? 'Sample file prepared. Open it and compare with the field worksheet before downloading the batch.'
+        : `Prepared ${result.count} Ready to Print cards. If the download did not start, click Save Word file below.`;
     });
   }
   function session(owner, isLcad) {

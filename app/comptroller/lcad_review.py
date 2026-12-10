@@ -4,13 +4,16 @@ SIC is never derived from NAICS. Strong P matches are held, never resolved or
 closed automatically. Parcel codes require a current unique R match.
 """
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor,as_completed
 from dataclasses import asdict
 from datetime import datetime, timezone
 from uuid import uuid4
+import requests
+import time
 
 from app import active_p_reference, bpp_assignments, bpp_work_claims, bpp_visibility
 from app.comptroller import intelligence, lcad_1111
-from app.comptroller.cad_review import _request
+from app.comptroller.cad_review import _request as _database_request
 from app.comptroller.jurisdictions import get_jurisdiction_by_district_id
 from app.comptroller.new_account_enrichment import assign_appraiser
 from app.comptroller.service import ComptrollerServiceError
@@ -18,6 +21,20 @@ from app.comptroller.service import ComptrollerServiceError
 BP_EMAILS = {'BP1':'jshannon@lubbockcad.org','BP2':'ctrimble@lubbockcad.org',
             'BP3':'lpinedo@lubbockcad.org','BP4':'lflores@lubbockcad.org'}
 ACCEPTED_PARCELS = {'EXACT_PROPERTY_MATCH','STRONG_PROPERTY_MATCH'}
+
+
+def _retry(operation):
+    # GET/PATCH and assigning an existing account to the same target are
+    # idempotent. Retry network failures, never permission or matching failures.
+    for attempt in range(3):
+        try:return operation()
+        except requests.RequestException:
+            if attempt==2:raise
+            time.sleep(attempt+1)
+
+
+def _request(method,table,**kwargs):
+    return _retry(lambda:_database_request(method,table,**kwargs))
 
 
 def _related(table, field, ids, *, scope, select):
@@ -111,7 +128,10 @@ def start_run(context):
     active=active_p_reference.current(context.district_id)
     if not active:raise ValueError('Refresh Active P Accounts first.')
     run={'reference_version':active['id'],'id':str(uuid4()),'district_id':context.district_id,'actor_id':context.user_id,'status':'RUNNING','counts':{}}
-    _request('POST','lcad_bpp_review_runs',payload=run)
+    try:_request('POST','lcad_bpp_review_runs',payload=run)
+    except (requests.RequestException,ComptrollerServiceError):
+        saved=_request('GET','lcad_bpp_review_runs',params={'id':f'eq.{run["id"]}','district_id':f'eq.{context.district_id}','actor_id':f'eq.{context.user_id}','select':'id,status'})
+        if not saved or saved[0]['status']!='RUNNING':raise
     return run,True
 
 
@@ -123,35 +143,45 @@ def assign_run(context,run_id):
             'status':status,'counts':dict(counts),'error':error,
             **({'finished_at':datetime.now(timezone.utc).isoformat()} if status!='RUNNING' else {})})
     try:
-        plan=prepare(context)
+        plan=_retry(lambda:prepare(context))
         run=_request('GET','lcad_bpp_review_runs',params={'id':f'eq.{run_id}','district_id':f'eq.{context.district_id}','select':'reference_version'})
         if not run or run[0]['reference_version']!=plan['reference']['version']:raise ValueError('Reference changed after assignment was requested.')
-        claims=set(bpp_work_claims.claims(context.district_id))
+        claims=set(_retry(lambda:bpp_work_claims.claims(context.district_id)))
+        busy=_request('GET','bpp_active_assignment_work',params={'district_id':f'eq.{context.district_id}','busy':'eq.true','select':'work_key','limit':1000})
+        claims.update(r['work_key'] for r in busy)
         conflicts={}
         for r in plan['rows']:
             if r['target_user_id']:conflicts.setdefault(r['work_key'],set()).add(r['target_user_id'])
-        for index,row in enumerate(plan['rows']):
+        pending=[]
+        for row in plan['rows']:
             counts['examined']+=1
             if row['duplicate_status']=='Already Exists':counts['held_existing']+=1
             elif row['started'] or row['work_key'] in claims:counts['preserved_started']+=1
             elif not row['target_user_id'] or len(conflicts.get(row['work_key'],set()))!=1:counts['needs_assignment_review']+=1
             elif row['assigned_to']==row['target_user_id']:counts['already_assigned']+=1
-            else:
-                if not active_p_reference.is_current(context.district_id,plan['reference']['version']):raise ValueError('Active P reference changed; reload and rerun.')
-                # Re-read status/draft just before the RPC; its own reservation
-                # guard protects staff who claim an account during preparation.
-                fresh=intelligence.get_intelligence_item(row['source_table'],row['id'])
-                if not fresh or fresh.district_id!=context.district_id:
-                    counts['assignment_blocked']+=1;continue
-                if fresh.status!='NEW' or fresh.raw.get('account_card_draft'):counts['preserved_started']+=1;continue
-                if sic_for(fresh)=='1111' or fresh.raw.get('property_record_id')!=row['property_id'] or fresh.property_match_status not in ACCEPTED_PARCELS:
-                    counts['needs_assignment_review']+=1;continue
-                try:
-                    changed=bpp_assignments.reassign(context,fresh,row['target_user_id'])
-                    counts['assigned']+=bool(changed)
-                except (ComptrollerServiceError,ValueError) as exc:
-                    counts['assignment_blocked']+=1;errors.append({'item_id':row['id'],'reason':'Ownership or eligibility changed; review manually.'})
-            if index%10==0:progress()
+            else:pending.append(row)
+        progress()
+        def apply_one(row):
+            try:
+                if not _retry(lambda:active_p_reference.is_current(context.district_id,plan['reference']['version'])):return 'reference_changed'
+                fresh=_retry(lambda:intelligence.get_intelligence_item(row['source_table'],row['id']))
+            except (requests.RequestException,ComptrollerServiceError):return 'assignment_blocked'
+            if not fresh or fresh.district_id!=context.district_id:return 'assignment_blocked'
+            if fresh.status!='NEW' or fresh.raw.get('account_card_draft'):return 'preserved_started'
+            if sic_for(fresh)=='1111' or fresh.raw.get('property_record_id')!=row['property_id'] or fresh.property_match_status not in ACCEPTED_PARCELS:return 'needs_assignment_review'
+            try:
+                changed=_retry(lambda:bpp_assignments.reassign(context,fresh,row['target_user_id']))
+                return 'assigned' if changed else 'already_assigned'
+            except (ComptrollerServiceError,ValueError,requests.RequestException):return 'assignment_blocked'
+        # Independent account checks overlap network waits. The existing RPC
+        # serializes writes and protects reservations with its district lock.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            tasks={pool.submit(apply_one,row):row for row in pending}
+            for index,task in enumerate(as_completed(tasks)):
+                outcome=task.result();counts[outcome]+=1
+                if outcome=='assignment_blocked':errors.append({'item_id':tasks[task]['id'],'reason':'Ownership, eligibility, or connection changed; review or retry.'})
+                if index%10==0:progress()
+        if counts.get('reference_changed'):raise ValueError('Active P reference changed; reload and rerun.')
         progress('COMPLETED',str(errors)[:2000] if errors else None)
     except Exception:
         progress('FAILED','Review preparation or assignment failed. Existing progress is retained; reload and rerun.')

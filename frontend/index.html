@@ -700,7 +700,9 @@
               <button id="lcad-1111-sample" type="button" disabled>Download sample card</button>
               <button id="lcad-1111-print" type="button" disabled>Download Ready to Print cards</button>
             </div>
+            <p id="lcad-1111-download-help" class="subtle">Check the workbook, then download a sample card to enable the full batch.</p>
             <p id="lcad-1111-batch-status" role="status"></p>
+            <a id="lcad-1111-download" hidden>Save Word file</a>
             <div id="lcad-1111-results" style="overflow:auto;max-height:440px"></div>
           </details>
           <div class="subtle" style="margin-bottom:12px;">Evidence-backed work for review -- possible new businesses, sales-tax closures, and (later) relocations/ownership changes. Every item is a signal for a human to review, never an automatic change to official CAD/appraisal data.</div>
@@ -1029,7 +1031,7 @@
   <script src="/frontend/auth-session.js?v=20261029-security1"></script>
   <script src="/frontend/bpp-account-card.js"></script>
   <script src="/frontend/lcad-review.js?v=20261210-review1"></script>
-  <script src="/frontend/lcad-1111.js?v=20261210-visible-navigation"></script>
+  <script src="/frontend/lcad-1111.js?v=20261210-download2"></script>
   <script src="/frontend/returned-mail.js?v=20261109research2"></script>
   <script>
     const API_BASE = (() => {
@@ -1334,20 +1336,22 @@
       });
     }
 
-    function downloadBase64(base64, fileName, mime = "application/octet-stream") {
-      const link = document.createElement("a");
-      link.href = `data:${mime};base64,${base64}`;
-      link.download = fileName;
-      link.click();
+    function downloadBase64(base64, fileName, mime = "application/octet-stream", fallbackLink = null) {
+      const binary=atob(base64),bytes=new Uint8Array(binary.length);
+      for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+      return downloadBlob(new Blob([bytes],{type:mime}),fileName,fallbackLink);
     }
 
-    function downloadBlob(blob, fileName) {
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = fileName;
+    function downloadBlob(blob, fileName, fallbackLink = null) {
+      const url=URL.createObjectURL(blob);
+      const link=fallbackLink || document.createElement('a');
+      if(fallbackLink?.dataset.downloadUrl)URL.revokeObjectURL(fallbackLink.dataset.downloadUrl);
+      link.href=url;link.download=fileName;
+      if(fallbackLink){link.dataset.downloadUrl=url;link.hidden=false;link.textContent='Save Word file — '+fileName;}
+      else{link.hidden=true;document.body.appendChild(link);}
       link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 0);
+      if(!fallbackLink){link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+      return url;
     }
 
     function pdfFileNameFromAccount(accountNumber, fallbackName) {
