@@ -1,9 +1,9 @@
 /* LCAD's file-based 1111 reference and print workflow. */
 const Lcad1111 = (() => {
   const byId = id => document.getElementById('lcad-1111-' + id);
-  let checkedBatch, sessionOwner, clearSession, sampleDownloaded = false, readyCount = 0;
+  let checkedBatch, sessionOwner, clearSession, sampleDownloaded = false, readyCount = 0, reviewCount=0, reviewsSent=false;
   const counts = (rows, label) => rows.filter(row => row.status === label).length;
-  function configure({api, read, download, escape, identity}) {
+  function configure({api, read, download, escape, identity, onSent}) {
     const call = async (action, payload) => {
       const owner = identity();
       const result = await api('lcad-1111/' + action, payload);
@@ -19,6 +19,7 @@ const Lcad1111 = (() => {
       finally {
         if (button === byId('sample')) button.disabled = !checkedBatch || readyCount === 0;
         else if (button === byId('print')) button.disabled = !checkedBatch || !sampleDownloaded || readyCount === 0;
+        else if(button===byId('send-review'))button.disabled=!checkedBatch||reviewCount===0||reviewsSent;
         else button.disabled = false;
       }
     }
@@ -36,7 +37,7 @@ const Lcad1111 = (() => {
       clearDownload();
       checkedBatch = null;
       sampleDownloaded = false;
-      readyCount = 0;
+      readyCount = 0;reviewCount=0;reviewsSent=false;byId('send-review').disabled=true;byId('review-status').textContent='';
       byId('sample').disabled = byId('print').disabled = true;
       byId('results').replaceChildren();
       byId('batch-status').textContent = '';
@@ -77,14 +78,24 @@ const Lcad1111 = (() => {
       if (input.files[0] !== selected) return;
       const rows = result.rows;
       showReference(result.reference);
-      readyCount = counts(rows, 'Ready to Print');
-      checkedBatch = {file_base64, reference_version: result.reference.version, upload_digest: result.upload_digest};
+      readyCount = counts(rows, 'Ready to Print');reviewCount=counts(rows,'Needs Review');byId('send-review').disabled=reviewCount===0;
+      checkedBatch = {file_base64, filename:selected?.name, reference_version: result.reference.version, upload_digest: result.upload_digest};
       byId('batch-status').textContent = `${counts(rows, 'Already Exists')} already exist · ${counts(rows, 'Needs Review')} need review · ${counts(rows, 'Ready to Print')} ready to print. ${referenceLabel(result.reference)}.`;
       byId('results').innerHTML = '<table><thead><tr><th>Sheet / row</th><th>Business</th><th>Situs</th><th>Result</th><th>P accounts</th><th>Reason</th></tr></thead><tbody>' +
         rows.map(row => '<tr>' + [row.sheet + ' / ' + row.row, row.name, row.situs, row.status, row.p_accounts.join(', '), row.reason]
           .map(value => '<td>' + escape(value) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
       byId('sample').disabled = readyCount === 0;
       byId('download-help').textContent=readyCount ? `${readyCount} cards are eligible. Download a sample first to enable the full batch.` : 'No cards are Ready to Print. Review the held rows below; they will not be included in a download.';
+    });
+    byId('send-review').onclick=()=>execute(byId('send-review'),byId('review-status'),async()=>{
+      if(!checkedBatch||!reviewCount||reviewsSent)return;
+      const checked=checkedBatch;
+      byId('review-status').textContent='Sending Needs Review accounts to appraisers…';
+      const result=await call('send-review',checked);
+      if(checked!==checkedBatch)return;
+      reviewsSent=true;
+      byId('review-status').textContent=Object.entries(result.counts).map(([k,v])=>`${k.replaceAll('_',' ')}: ${v}`).join(' · ')+'. Review accounts are in their assigned appraisers’ BPP Intelligence.';
+      if(onSent){try{await onSent();}catch{byId('review-status').textContent+=' Refresh BPP Intelligence to see the latest assignments.';}}
     });
     for (const id of ['sample', 'print']) byId(id).onclick = () => execute(byId(id), byId('batch-status'), async () => {
       if (!checkedBatch) {byId('batch-status').textContent='Check the workbook before preparing a download.';return;}

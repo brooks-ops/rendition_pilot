@@ -21,6 +21,7 @@ def data():
     sql('alter table real_property_records '+','.join('add column if not exists '+c for c in ['tax_year integer','real_account_number text','tug text','neighborhood text','map_id text'])+';')
     sql('alter table bpp_intelligence_items '+','.join('add column if not exists '+c for c in ['source_address text','source_city text','source_state text','source_zip text','property_record_id uuid','property_match_status text','property_account_number text','matched_address text','tug text','neighborhood text','map_id text','account_card_draft jsonb','account_card_version integer default 0'])+';')
     sql(Path('supabase/migrations/20261210184525_lcad_non1111_workbook_reviews.sql').read_text())
+    sql(Path('supabase/migrations/20261210201900_lcad_1111_review_and_research_assignments.sql').read_text())
     sql("""do $$declare t text;begin foreach t in array array['active_p_reference_current','active_p_reference_batches','active_p_reference_accounts','bpp_intelligence_items','bpp_assignment_events'] loop if not exists(select 1 from pg_policies where tablename=t and policyname='workbook_test_backend') then execute format('create policy workbook_test_backend on %I to service_role using(true) with check(true)',t);end if;end loop;end$$;""")
     sql('grant select on district_users,jurisdictions,real_property_records,bpp_work_claims to service_role;')
     sql('truncate bpp_intelligence_items,bpp_assignment_events,bpp_work_claims,lcad_bpp_review_runs,active_p_reference_current,active_p_reference_accounts,active_p_reference_batches cascade;')
@@ -85,3 +86,36 @@ def test_approved_alternate_address_links_are_private_and_county_scoped(data):
     # Local-only transaction: don't leave source links behind for other tests.
     sql('begin;set role service_role;'+statement+'rollback;')
     with pytest.raises(subprocess.CalledProcessError):sql('begin;'+statement.replace(D,str(uuid4()))+'rollback;')
+
+
+def research_rows(data,n,prefix='research'):
+    people=[('BP1',T,'jshannon@lubbockcad.org','JPS'),('BP2','956d6296-4fb3-4f3f-92d7-e1e8f154c306','ctrimble@lubbockcad.org','CWT'),('BP3','cb0cbfaf-776d-4db5-9d6a-53d4e788a186','lpinedo@lubbockcad.org','LRP'),('BP4','2193fe69-5b68-4592-ad96-2c4c6027f5bb','lflores@lubbockcad.org','LBF')]
+    for code,uid,email,initials in people[1:]:sql(f"insert into district_users(district_id,user_id,email,role) values('{D}','{uid}','{email}','member') on conflict do nothing;")
+    roster=[{'code':c,'id':uid,'initials':initials} for c,uid,email,initials in people]
+    rows=[]
+    for number in range(n):
+        r={**data[3],'key':D+':'+prefix+str(number),'target':None,'property_id':None,'r_account':None,'tug':None,'map_id':None,'neighborhood':None,'research_roster':roster,
+            'evidence':{'lcad_non1111_upload':True,'workbook_review_kind':'1111','assignment_mode':'BALANCED_R_RESEARCH','duplicate_status':'No Active P Match','card_defaults':{'appraiser_code':'','appraiser':'','section':''}}}
+        rows.append(r)
+    return rows
+
+
+def test_unlinked_1111_reviews_are_divided_equally_and_retries_never_shuffle(data):
+    rows=research_rows(data,9)
+    result=send(data,rows=rows);assert result['created']==9
+    assert sorted(result['research_'+c] for c in ['BP1','BP2','BP3','BP4'])==[2,2,2,3]
+    before=sql("select string_agg(id||':'||assigned_to,',' order by id) from bpp_intelligence_items")
+    retry=send(data,rows=rows);assert retry['created']==0
+    assert sql("select string_agg(id||':'||assigned_to,',' order by id) from bpp_intelligence_items")==before
+    assert sql("select count(*) from bpp_intelligence_items where source='lcad_1111_workbook' and property_record_id is null and property_match_status='NO_PROPERTY_MATCH' and property_account_number is null and evidence->'card_defaults'->>'appraiser' in ('JPS','CWT','LRP','LBF')")=='9'
+    send(data,rows=research_rows(data,7,'more'))
+    assert sql("select string_agg(n::text,',' order by n) from (select count(*) n from bpp_intelligence_items group by assigned_to) s")=='4,4,4,4'
+
+
+def test_concurrent_research_imports_share_the_same_district_balance_lock(data):
+    from concurrent.futures import ThreadPoolExecutor
+    rows=research_rows(data,8,'concurrent')
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(lambda _:send(data,rows=rows),range(2)))
+    assert sorted(r['created'] for r in results)==[0,8]
+    assert sql("select string_agg(n::text,',' order by n) from (select count(*) n from bpp_intelligence_items group by assigned_to) s")=='2,2,2,2'

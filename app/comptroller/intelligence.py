@@ -35,6 +35,7 @@ SOURCE_TABLE_CLOSURE_REVIEW = "comptroller_closure_reviews"
 # addition here, not a UI change.
 SOURCE_LABELS: dict[str, str] = {
     "lcad_non1111_workbook": "LCAD non-1111 workbook",
+    "lcad_1111_workbook": "LCAD 1111 — appraiser review",
     "returned_mail_scan": "Returned-mail scan",
     "tx_comptroller_open_data": "Texas Comptroller (Sales Tax)",
     "crs_comptroller_mailing_comparison": "CRS / Texas Comptroller mailing comparison",

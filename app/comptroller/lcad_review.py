@@ -103,6 +103,7 @@ def prepare(context, *, items=None):
     if not snapshot:raise ValueError('Refresh Active P Accounts in Admin first.')
     if items is None:
         items=intelligence.list_intelligence_queue(context.district_id,signal_type='new_business',assigned_to=bpp_visibility.assignment_filter(context))
+        items=[i for i in items if (i.raw.get('evidence') or {}).get('workbook_review_kind')!='1111']
     items=[i for i in items if i.district_id==context.district_id and i.signal_type=='new_business' and i.status in {'NEW','IN_REVIEW'} and sic_for(i)!='1111' and bpp_visibility.can_view_item(context,i)]
     parcels=_related('real_property_records','id',[i.raw.get('property_record_id') for i in items]+[c.get('property_id') for i in items for c in ((i.raw.get('evidence') or {}).get('r_account_candidates') or []) if isinstance(c,dict)],
         scope={'jurisdiction_id':f'eq.{jurisdiction.id}'},select='id,tax_year,real_account_number,tug,neighborhood,map_id,source_import_id,source_updated_at')

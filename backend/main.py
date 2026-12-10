@@ -2458,6 +2458,14 @@ def intelligence_summary(request: ComptrollerStatusRequest) -> dict[str, Any]:
     return to_jsonable(summary)
 
 
+@app.post('/api/admin/intelligence/new-accounts')
+def new_accounts_dashboard(request: IntelligenceQueueRequest):
+    from app.comptroller import new_accounts_dashboard as dashboard
+    district=require_bpp_access(request.access_token)
+    try:return to_jsonable(dashboard.load(district,request.assigned_to))
+    except (ComptrollerServiceError,requests.RequestException) as exc:raise HTTPException(503,'New Accounts could not load. Please refresh.') from exc
+
+
 @app.post("/api/admin/intelligence/queue")
 def intelligence_queue(request: IntelligenceQueueRequest) -> dict[str, Any]:
     district = require_bpp_access(request.access_token)
@@ -2661,7 +2669,7 @@ def lcad_review_upload_check(request: Lcad1111Request, action: Literal['check','
 
 
 @app.post("/api/admin/intelligence/lcad-1111/{action}")
-def lcad_1111_workspace(action: Literal['status', 'preview', 'apply', 'check', 'print'], request: Lcad1111Request):
+def lcad_1111_workspace(action: Literal['status', 'preview', 'apply', 'check', 'print','send-review'], request: Lcad1111Request):
     from app import active_p_reference
     from app.comptroller import lcad_1111
 
@@ -2671,7 +2679,7 @@ def lcad_1111_workspace(action: Literal['status', 'preview', 'apply', 'check', '
     if action in {'preview', 'apply'}:
         raise HTTPException(410, 'Use Admin → Refresh Active P Accounts — LCAD. The 1111 cards use that same list automatically.')
     try:
-        current = active_p_reference.for_1111(district.district_id, include_accounts=action in {'check','print'})
+        current = active_p_reference.for_1111(district.district_id, include_accounts=action in {'check','print','send-review'})
         reference = {k:v for k,v in current.items() if k!='accounts'} if current else None
         if action == 'status':
             return {'reference':reference, 'can_refresh':False,
@@ -2685,18 +2693,22 @@ def lcad_1111_workspace(action: Literal['status', 'preview', 'apply', 'check', '
         except (ValueError, base64.binascii.Error) as exc:
             raise ValueError('The uploaded Excel file could not be read.') from exc
         digest = lcad_1111.upload_digest(content)
-        if action == 'print' and (str(request.reference_version) != current['version'] or digest != request.upload_digest):
-            raise HTTPException(409, 'The workbook or active reference changed. Check the batch again before printing.')
+        if action in {'print','send-review'} and (str(request.reference_version) != current['version'] or digest != request.upload_digest):
+            raise HTTPException(409, 'The workbook or active reference changed. Check the batch again before printing or sending reviews.')
+        if action=='send-review':
+            from app.comptroller import lcad_review_upload
+            return lcad_review_upload.dispatch(district,content,reference_version=request.reference_version,
+                upload_digest=request.upload_digest,filename=request.filename or '1111 review.xlsx',review_kind='1111')
         results = lcad_1111.check_batch(content, current['accounts'])
         if action == 'check':
             if not active_p_reference.is_current(district.district_id,current['version']):
-                raise HTTPException(409, 'The reference changed. Check the batch again before printing.')
+                raise HTTPException(409, 'The reference changed. Check the batch again before printing or sending reviews.')
             return {'reference':reference, 'upload_digest':digest,
                     'rows':[{k:v for k,v in row.items() if k!='data'} for row in results]}
         ready = [row['data'] for row in results if row['status']==lcad_1111.READY]
         document = lcad_1111.render_cards(ready[:1] if request.sample else ready, sample=request.sample)
         if not active_p_reference.is_current(district.district_id,current['version']):
-            raise HTTPException(409, 'The reference changed. Check the batch again before printing.')
+            raise HTTPException(409, 'The reference changed. Check the batch again before printing or sending reviews.')
         return {'document_base64':base64.b64encode(document).decode('ascii'),
                 'count':min(len(ready),1) if request.sample else len(ready)}
     except ValueError as exc:

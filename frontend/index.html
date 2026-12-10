@@ -239,6 +239,7 @@
       <nav class="bpp-navigation" aria-label="BPP workspace">
         <button class="tab-btn active" aria-current="page" data-view="single" type="button">Rendition review</button>
         <a id="commercial-tab" href="/commercial" class="tab-btn" style="text-decoration:none;display:inline-flex;align-items:center">Commercial</a>
+        <button id="new-accounts-tab" class="tab-btn hidden" data-view="new-accounts" type="button">New Accounts</button>
         <button id="intelligence-tab" class="tab-btn hidden" data-view="intelligence" type="button">BPP Intelligence</button>
         <button id="mailing-tab" class="tab-btn hidden" data-view="mailing" type="button">Mailing Address</button>
         <button id="property-tab" class="tab-btn hidden" data-view="property" type="button">Property Lookup</button>
@@ -684,6 +685,16 @@
         </details>
       </div>
 
+      <div id="view-new-accounts" class="view">
+        <section class="card">
+          <h3>New Accounts</h3><p id="new-accounts-scope" class="subtle"></p>
+          <div class="button-row"><button id="new-accounts-tab-new" type="button" aria-pressed="true">New Accounts</button><button id="new-accounts-tab-1111" type="button" class="secondary" aria-pressed="false">1111’s</button><button id="new-accounts-refresh" type="button" class="secondary">Refresh</button></div>
+          <div class="layout-3" style="margin-top:16px"><div class="field" id="new-accounts-assignee-field" hidden><label for="new-accounts-assignee">Appraiser</label><select id="new-accounts-assignee"><option value="">All appraisers</option></select></div><div class="field"><label for="new-accounts-filter">Status</label><select id="new-accounts-filter"><option value="">All active</option><option value="NEW">Not started</option><option value="IN_REVIEW">In progress</option></select></div><div class="field"><label for="new-accounts-search">Find an account</label><input id="new-accounts-search" type="search" placeholder="Business, address or R account"></div></div>
+          <div class="layout-4"><div class="field"><label>Assigned</label><div id="new-accounts-total" class="bpp-stat-value">0</div></div><div class="field"><label>Not started</label><div id="new-accounts-waiting" class="bpp-stat-value">0</div></div><div class="field"><label>In progress</label><div id="new-accounts-started" class="bpp-stat-value">0</div></div><div class="field"><label>R-account research</label><div id="new-accounts-research" class="bpp-stat-value">0</div></div></div>
+          <p id="new-accounts-status" role="status"></p><div id="new-accounts-results" class="queue-table-wrap" style="overflow:auto"></div>
+        </section>
+      </div>
+
       <div id="view-intelligence" class="view">
         <section class="card">
           <h3>BPP Intelligence Queue</h3><div class="button-row" style="margin-bottom:12px"><button id="cad-open-import" type="button">Import accounts</button><span class="subtle">Upload or refresh your county’s BPP account export.</span></div>
@@ -695,7 +706,7 @@
         <div class="button-row"><button id="lcad-review-upload-check" type="button">Check for existing P accounts</button><button id="lcad-review-upload-send" type="button" hidden disabled>Send review accounts to BP appraisers</button><button id="lcad-review-upload-download" type="button" class="secondary" disabled>Download checked results for Excel</button></div>
         <p id="lcad-review-upload-status" role="status"></p><p id="lcad-review-upload-send-status" role="status"></p>
         <div class="field"><label for="lcad-review-upload-filter">Workbook results</label><select id="lcad-review-upload-filter"><option value="all">All checked rows</option><option value="duplicates">Duplicates — already exists</option><option value="review">Needs appraiser review</option></select></div>
-        <p class="subtle">Check first, then send eligible review accounts to their BP appraisers’ BPP Intelligence queues. Strong duplicates are held. Rows missing a reliable BP assignment remain here for admin review. Existing started or completed work is preserved. No CRS accounts are changed.</p>
+        <p class="subtle">Check first, then send eligible review accounts to their BP appraisers’ BPP Intelligence queues. Strong duplicates are held. Rows without an R link become research tasks, split evenly across the four BP appraisers. Known R accounts without a BP rule remain for admin review. Existing started or completed work is preserved. No CRS accounts are changed.</p>
         <div id="lcad-review-upload-results" class="queue-table-wrap" style="overflow:auto;max-height:500px"></div>
         <details><summary>Existing assigned BPP queue reviews</summary>
         <section class="card">
@@ -719,6 +730,9 @@
               <button id="lcad-1111-sample" type="button" disabled>Download sample card</button>
               <button id="lcad-1111-print" type="button" disabled>Download Ready to Print cards</button>
             </div>
+            <div class="button-row"><button id="lcad-1111-send-review" type="button" class="secondary" disabled>Send Needs Review to appraisers</button></div>
+            <p class="subtle">After printing the Ready to Print cards, send the Needs Review rows. Known BP assignments go to that appraiser. R-account research is split evenly across James, Chance, Liz and Lindsey. Already Exists and Ready to Print rows are excluded.</p>
+            <p id="lcad-1111-review-status" role="status"></p>
             <p id="lcad-1111-download-help" class="subtle">Check the workbook, then download a sample card to enable the full batch.</p>
             <p id="lcad-1111-batch-status" role="status"></p>
             <a id="lcad-1111-download" hidden>Save Word file</a>
@@ -1037,9 +1051,10 @@
 
   <script src="/frontend/auth-session.js?v=20261029-security1"></script>
   <script src="/frontend/bpp-account-card.js?v=20261210-appraiser-fields"></script>
-  <script src="/frontend/lcad-review.js?v=20261210-actual-addresses4"></script>
-  <script src="/frontend/lcad-review-upload.js?v=20261210-actual-addresses4"></script>
-  <script src="/frontend/lcad-1111.js?v=20261210-nested3"></script>
+  <script src="/frontend/lcad-review.js?v=20261210-research5"></script>
+  <script src="/frontend/new-accounts.js?v=20261210-dashboard1"></script>
+  <script src="/frontend/lcad-review-upload.js?v=20261210-research5"></script>
+  <script src="/frontend/lcad-1111.js?v=20261210-1111-review5"></script>
   <script src="/frontend/returned-mail.js?v=20261109research2"></script>
   <script>
     const API_BASE = (() => {
@@ -1246,6 +1261,7 @@
     function renderAuthState() {
       const mustChange = !!appState.auth?.district?.must_change_password;
       const authed = !!(appState.auth && appState.auth.access_token && appState.auth.district) && !mustChange;
+      NewAccounts.session(RenditionSession.identity()+':'+appState.auth?.district?.role,authed&&canUseBpp());
       Lcad1111.session(RenditionSession.identity(), authed && canRunLcadImports());
       $('lcad-review-panel').hidden = !(authed && canRunLcadImports());
       LcadReviewUpload.session(RenditionSession.identity(),authed && canRunLcadImports());
@@ -1288,6 +1304,7 @@
         $("admin-tab").classList.toggle("hidden", !isAdmin);
         $("super-admin-link").classList.toggle("hidden",appState.auth.user?.app_metadata?.rendition_super_admin!==true);
         $("intelligence-tab").classList.toggle("hidden", !canUseBpp());
+        $("new-accounts-tab").classList.toggle("hidden", !canUseBpp());
         $("mailing-tab").classList.toggle("hidden", !canUseBpp());
         $("property-tab").classList.toggle("hidden", !canUseBpp());
         $("readiness-tab").classList.toggle("hidden", !isAdmin);
@@ -1299,6 +1316,7 @@
         $("app-subtitle").textContent = "Authorized rendition review access only.";
         $("admin-tab").classList.add("hidden");
         $("intelligence-tab").classList.add("hidden");
+        $("new-accounts-tab").classList.add("hidden");
         $("mailing-tab").classList.add("hidden");
         $("property-tab").classList.add("hidden");
         $("readiness-tab").classList.add("hidden");
@@ -1317,6 +1335,7 @@
           $("bpp-breadcrumb").textContent = button.textContent.trim();
           document.querySelectorAll(".bpp-navigation [data-view]").forEach(item => item.setAttribute("aria-current", item === button ? "page" : "false"));
           if (button.dataset.view === "admin" && appState.auth?.district?.role === "admin") { refreshDistrictUsers(); refreshActivityAnalytics(); loadActivePReference(); }
+          if (button.dataset.view === "new-accounts" && canUseBpp()) NewAccounts.load();
           if (button.dataset.view === "intelligence" && canUseBpp()) refreshIntelligenceQueue();
 
           if (button.dataset.view === "mailing" && canUseBpp()) refreshMailingQueue();
@@ -2453,6 +2472,13 @@
     function cadHtml(value) { return formatText(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;"); }
     const cadUi = { offset: 0, search: null, upload: null, mapping: null, validMapping: null, busy: false, healthLoading: false };
     const cadApi = (path, payload = {}) => fetchJson(`/api/admin/intelligence/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ access_token: appState.auth.access_token, ...payload }) });
+    NewAccounts.configure({api:cadApi,escape:cadHtml,identity:()=>RenditionSession.identity()+':'+appState.auth?.district?.role,
+      onItems:items=>{appState.newAccountItems=items;},open:async id=>{
+        const result=await cadApi('item',{source_table:'bpp_intelligence_items',item_id:id});
+        appState.newAccountItems=(appState.newAccountItems||[]).map(i=>i.id===id?{...i,...result.item}:i);
+        appState.intelligence.items=(appState.intelligence.items||[]).map(i=>i.id===id&&i.source_table==='bpp_intelligence_items'?result.item:i);
+        openIntelligenceDetail(id,'bpp_intelligence_items');
+      }});
     LcadReviewUpload.configure({api:cadApi,read:toBase64,download:downloadBlob,escape:cadHtml,identity:()=>RenditionSession.identity(),isAdmin:canRunLcadImports,onSent:async()=>{await refreshIntelligenceQueue();await LcadReview.load();}});
     LcadReview.configure({api:cadApi,escape:cadHtml,identity:()=>RenditionSession.identity(),
       isAdmin:canRunLcadImports,
@@ -2463,7 +2489,7 @@
         appState.intelligence.items=(appState.intelligence.items||[]).map(i=>i.id===id&&i.source_table==='bpp_intelligence_items'?result.item:i);
         openIntelligenceDetail(id,'bpp_intelligence_items',true);
       }});
-    Lcad1111.configure({api:cadApi,read:toBase64,download:downloadBase64,escape:cadHtml,identity:()=>RenditionSession.identity()});
+    Lcad1111.configure({api:cadApi,read:toBase64,download:downloadBase64,escape:cadHtml,identity:()=>RenditionSession.identity(),onSent:refreshIntelligenceQueue});
     ReturnedMail.configure({api:cadApi,identity:()=>RenditionSession.identity(),selected:()=>appState.intelligence.selected,
       read:toBase64,refresh:()=>refreshMailingQueue(),download:async id=>{
         const response=await RenditionSession.fetch(`${API_BASE}/api/admin/intelligence/returned-mail/download`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({access_token:appState.auth.access_token,document_id:id})});
@@ -2845,6 +2871,7 @@
 
     function findIntelligenceItem(itemId, sourceTable) {
       return (appState.intelligence.items || []).find((candidate) => candidate.id === itemId && candidate.source_table === sourceTable)
+        || (appState.newAccountItems || []).find((candidate) => candidate.id === itemId && candidate.source_table === sourceTable)
         || (appState.lcadReviewItems || []).find((candidate) => candidate.id === itemId && candidate.source_table === sourceTable)
         || (appState.mailingIntelligence.items || []).find((candidate) => candidate.id === itemId && candidate.source_table === sourceTable);
     }
@@ -2974,7 +3001,6 @@
     setInterval(()=>{if(appState.intelligence.selected||$('view-intelligence').classList.contains('active')||$('view-mailing').classList.contains('active'))refreshIntelWork();},30000);
 
     function openIntelligenceDetail(itemId, sourceTable, fromLcadReview = false) {
-      appState.lcadReviewing = fromLcadReview;
       const item = findIntelligenceItem(itemId, sourceTable);
       if (!item) return;
       if(ReturnedMail.isSaving())return;
@@ -2982,6 +3008,8 @@
       ReturnedMail.reset();
       BppAccountCard.reset();
       appState.intelligence.selected = item;
+      appState.lcadReviewing=fromLcadReview;
+      appState.newAccountsReviewing=$('view-new-accounts').classList.contains('active');
 
       const mailing = item.signal_type === "mailing_address_change";
       $("intel-detail-title").textContent = item.business_name || item.legal_name || "Account review";
@@ -3074,8 +3102,8 @@
       const item = appState.intelligence.selected;
       if (!item || appState.intelligence.saving) return;
       const prefix=$('view-mailing').classList.contains('active')?'mailing':'intel';
-      const lcadReviewing=appState.lcadReviewing === true;
-      const previous=[...(lcadReviewing?LcadReview.visibleItems():prefix==='mailing'?appState.mailingIntelligence.items:appState.intelligence.items)];
+      const lcadReviewing=appState.lcadReviewing === true,newAccountsReviewing=appState.newAccountsReviewing === true;
+      const previous=[...(newAccountsReviewing?NewAccounts.visibleItems():lcadReviewing?LcadReview.visibleItems():prefix==='mailing'?appState.mailingIntelligence.items:appState.intelligence.items)];
       const statusEl = $("intel-detail-status");
       if (path.endsWith("/resolve") && !extraPayload.resolution) {
         statusEl.textContent="Choose an outcome before marking complete."; statusEl.className="status warn"; $("intel-resolution").focus(); return;
@@ -3095,8 +3123,9 @@
           statusEl.textContent=path.endsWith("/release")?"Account released for another appraiser.":"Account reserved for you. Choose an outcome when finished."; statusEl.className="status success";
         } else { closeIntelligenceDetail(); showFlash(data.warning || (path.endsWith("/dismiss") ? "Item moved to the Resolved folder as dismissed." : (path.endsWith("/reopen")?"Review reopened and returned to Active.":"Account moved to the Resolved folder.")),data.warning?"warn":"success"); }
         try { await Promise.all([refreshIntelligenceQueue(),refreshMailingQueue()]);
+          if(newAccountsReviewing && !(await NewAccounts.load()))throw new Error('New Accounts refresh failed');
           if(lcadReviewing && !(await LcadReview.load()))throw new Error('Review refresh failed');
-          if(advance){const items=lcadReviewing?LcadReview.visibleItems():prefix==='mailing'?appState.mailingIntelligence.items:appState.intelligence.items;const next=nextReview(items,item,previous);if(next)openIntelligenceDetail(next.id,next.source_table,lcadReviewing);else showFlash('Saved. No more available accounts match your active filters.','success');}
+          if(advance){const items=newAccountsReviewing?NewAccounts.visibleItems():lcadReviewing?LcadReview.visibleItems():prefix==='mailing'?appState.mailingIntelligence.items:appState.intelligence.items;const next=nextReview(items,item,previous);if(next)openIntelligenceDetail(next.id,next.source_table,lcadReviewing);else showFlash('Saved. No more available accounts match your active filters.','success');}
         }
         catch { showFlash("Your review was saved. Refresh the queue to see the latest status.","warn"); }
       } catch(error) { statusEl.textContent=error.message; statusEl.className="status error"; }
@@ -3124,7 +3153,7 @@
           })});
           if(appState.intelligence.selected?.id===completedItem.id)closeIntelligenceDetail();
           showFlash(result.warning||(defer?'Account card saved and completed. Use Print completed account cards when ready.':'Account card saved and review marked complete. Your print / PDF copy is open.'),result.warning?'warn':'success');
-          try{await Promise.all([refreshIntelligenceQueue(),refreshMailingQueue()]);}
+          try{await Promise.all([refreshIntelligenceQueue(),refreshMailingQueue(),...($('view-new-accounts').classList.contains('active')?[NewAccounts.load()]:[])]);}
           catch{showFlash('Review completed. Refresh the queue to see the latest status.','warn');}
         }
       });

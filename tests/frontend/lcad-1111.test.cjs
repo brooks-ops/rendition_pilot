@@ -7,11 +7,12 @@ function fixture(){
   calls.push([action,payload]);const reference={version,imported_at:'2026-12-10T17:26:39Z',metrics:{accounts:19295}};
   if(action==='lcad-1111/status')return {reference};
   if(action==='lcad-1111/check')return {reference,rows,upload_digest:'digest'};
+  if(action==='lcad-1111/send-review')return {counts:{created:1,assigned:1,research_BP1:1}};
   if(action==='lcad-1111/print')return {document_base64:'document',count:1};
   throw Error('unexpected '+action);
  },read:async()=>'data:application/octet-stream;base64,ABC',download:(...args)=>downloads.push(args),escape:String,identity:()=>owner});
  context.workflow.session(owner,true);
- return {context,el:id=>byId('lcad-1111-'+id),calls,downloads,refresh:()=>version='v2',noReady:()=>rows=[],switchUser:()=>{owner='other';context.workflow.session(owner,false);}};
+ return {context,el:id=>byId('lcad-1111-'+id),calls,downloads,refresh:()=>version='v2',setRows:value=>rows=value,noReady:()=>rows=[],switchUser:()=>{owner='other';context.workflow.session(owner,false);}};
 }
 test('1111 shows shared imported count and requires check then sample before batch download',async()=>{
  const f=fixture();f.el('panel').open=true;await f.el('panel').listeners.toggle();
@@ -47,4 +48,18 @@ test('LCAD card tools stay inside BPP Intelligence without sidebar shortcuts',()
  assert.ok(!html.includes('id="view-lcad-review"'));
  const start=html.indexOf('id="view-intelligence"'),end=html.indexOf('id="view-mailing"');
  for(const id of ['lcad-review-panel','lcad-1111-panel'])assert.ok(html.indexOf('id="'+id+'"')>start && html.indexOf('id="'+id+'"')<end);
+});
+
+test('1111 sends only the checked Needs Review workflow with a stable snapshot and clears on file change',async()=>{
+ const f=fixture();f.setRows([{sheet:'1111',row:2,name:'Review business',situs:'1 Main',status:'Needs Review',p_accounts:['P1'],reason:'Check duplicate'}]);
+ f.el('batch-file').files=[{name:'1111.xlsx',size:12}];await f.el('check').onclick();
+ assert.equal(f.el('send-review').disabled,false);await f.el('send-review').onclick();
+ const sent=f.calls.find(c=>c[0]==='lcad-1111/send-review');assert.equal(sent[1].reference_version,'v1');assert.equal(sent[1].filename,'1111.xlsx');
+ assert.match(f.el('review-status').textContent,/assigned: 1/);assert.equal(f.el('send-review').disabled,true);
+ f.el('batch-file').listeners.change();assert.equal(f.el('send-review').disabled,true);
+});
+test('1111 does not offer review delivery for a Ready to Print-only batch',async()=>{
+ const f=fixture();f.el('batch-file').files=[{size:12}];await f.el('check').onclick();
+ assert.equal(f.el('send-review').disabled,true);await f.el('send-review').onclick();
+ assert.ok(!f.calls.some(c=>c[0]==='lcad-1111/send-review'));
 });

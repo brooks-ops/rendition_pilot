@@ -91,7 +91,7 @@ def classify(rows, accounts, jurisdiction, parcels, roster):
         duplicate=shared.EXISTS if len(exact)==1 else 'Possible Existing Account' if candidates else 'No Active P Match'
         if not row.get('SIC'):warnings.append('SIC needs review; this row has not been confirmed non-1111.')
         if not names or not re.match(r'^\d+\s+\S',address.base_address) or not city or row.get('OP_STATE','').upper()!='TX':warnings.append('Business identity or operating situs is incomplete; investigate before creating an account.')
-        reasons=['Matching owner or DBA and situs.' if len(exact)==1 else 'Verify candidate P accounts, name and unit.' if candidates else 'No active P-account match found; appraiser review is required.']
+        reasons=([result['original_1111_reason']] if result.get('original_1111_reason') else [])+['Matching owner or DBA and situs.' if len(exact)==1 else 'Verify candidate P accounts, name and unit.' if candidates else 'No active P-account match found; appraiser review is required.']
         link=result.get('derived_link') or row.get('LINK_','').upper();prop=parcels.get(link)
         matched=result.get('matched_parcels') or ([prop] if prop else [])
         accounts_found=sorted({p['real_account_number'] for p in matched})
@@ -105,6 +105,9 @@ def classify(rows, accounts, jurisdiction, parcels, roster):
         tug,nbhd,map_id=(prop.get('tug'),prop.get('neighborhood'),prop.get('map_id')) if reliable else (None,None,None)
         assignment=lcad_review.assign_appraiser(jurisdiction,tug=tug,neighborhood=nbhd) if reliable else None
         code=assignment.appraiser if assignment and assignment.appraiser in shared.INITIALS else None
+        if reliable and not code and row.get('Appraiser','').upper() in shared.INITIALS:
+            code=row['Appraiser'].upper()
+            assignment=replace(assignment,appraiser=code,basis='workbook',reason='BP code supplied in the uploaded workbook; no configured geography rule matched.')
         target=next((p for p in roster if code and p['email'].lower()==lcad_review.BP_EMAILS[code]),None)
         if not code:warnings.append('BP appraiser assignment needs review.')
         elif not target:warnings.append('Mapped appraiser has no eligible BPP login.')
@@ -125,12 +128,16 @@ def classify(rows, accounts, jurisdiction, parcels, roster):
     return rows
 
 
-def check(context,content, *, include_data=False):
+def check(context,content, *, include_data=False, review_kind='non1111'):
     require_import_owner(context)
     # Upload checks expose no other appraiser's saved queue items and never write ownership.
-    rows,excluded=parse(content)
+    rows,excluded=(parse(content) if review_kind=='non1111' else ([],0))
     snapshot=active_p_reference.for_1111(context.district_id,include_accounts=True)
     if not snapshot:raise ValueError('Refresh Active P Accounts in Admin first.')
+    if review_kind=='1111':
+        batch=shared.check_batch(content,snapshot['accounts'])
+        rows=[{**r,'original_1111_reason':r['reason']} for r in batch if r['status']==shared.REVIEW]
+        if not rows:raise ValueError('There are no Needs Review rows in this 1111 workbook.')
     jurisdiction=lcad_review.get_jurisdiction_by_district_id(context.district_id)
     if not jurisdiction:raise ValueError('LCAD jurisdiction is not configured.')
     links=sorted({r['data'].get('LINK_','').upper() for r in rows if re.fullmatch(r'R\d+',r['data'].get('LINK_','').upper())})
@@ -199,9 +206,9 @@ def check(context,content, *, include_data=False):
         'repeated_rows':sum(r['batch_duplicate'] for r in rows),'upload_digest':shared.upload_digest(content)}
 
 
-def dispatch(context,content,*,reference_version,upload_digest,filename='review.xlsx'):
+def dispatch(context,content,*,reference_version,upload_digest,filename='review.xlsx',review_kind='non1111'):
     require_import_owner(context)
-    result=check(context,content,include_data=True)
+    result=check(context,content,include_data=True,**({'review_kind':review_kind} if review_kind=='1111' else {}))
     if result['reference']['version']!=str(reference_version) or result['upload_digest']!=upload_digest:
         raise ValueError('The workbook or active reference changed. Run the account check again before sending.')
     jurisdiction=lcad_review.get_jurisdiction_by_district_id(context.district_id)
@@ -213,11 +220,15 @@ def dispatch(context,content,*,reference_version,upload_digest,filename='review.
         if len(page)<1000:break
     existing_index=shared.reference_index({i['id']:{'names':[n for n in (i.get('business_name'),i.get('legal_name')) if n],
         'sites':[', '.join(filter(None,[i.get('source_address'),i.get('source_city'),'TX '+(i.get('source_zip') or '')]))]} for i in existing})
+    needs_research=any(r['status']!=shared.EXISTS and not r['property_id'] for r in result['rows'])
+    roster=bpp_assignments.eligible_roster(context.district_id) if needs_research else []
+    research_roster=[{'id':p['id'],'code':code,'initials':shared.INITIALS[code]} for code,email in lcad_review.BP_EMAILS.items() for p in roster if p['email'].lower()==email]
     planned=[];counts=Counter();seen=set()
     for row in result['rows']:
         if row['status']==shared.EXISTS:counts['held_duplicates']+=1;continue
-        if row.get('batch_duplicate'):counts['repeated_workbook_rows_held']+=1;continue
-        if not row['target_user_id'] or not row['property_id']:counts['needs_assignment_review']+=1;continue
+        research=not row['property_id']
+        if research and len(research_roster)!=4:raise ValueError('All four BP appraisers must have active BPP access before distributing R-account research.')
+        if not research and not row['target_user_id']:counts['needs_assignment_review']+=1;continue
         raw=row['data'];address,city=shared._location(raw.get('OP_ADDRESS',''),raw.get('OP_CITY',''),raw.get('OP_ZIP',''))
         _,exact,_=shared.match_existing(existing_index,names=(row['business_name'] or '',row['owner_name'] or ''),address=address,city=city)
         if len(exact)>1:counts['ambiguous_existing_queue']+=1;continue
@@ -234,13 +245,13 @@ def dispatch(context,content,*,reference_version,upload_digest,filename='review.
             'owner_contact':row['owner_name'] or '', 'contact_name':raw.get('CONTACT_NAME',''),
             'contact_phone':raw.get('PHONE') or raw.get('CONTACT_PHONE') or '', 'contact_email':raw.get('EMAIL') or '',
             'tax_year':str(shared.YEAR),'new_value_year':str(shared.YEAR),'new_value':'Y',
-            'appraiser':row['appraiser_initials'],'appraiser_code':row['bp_code'],'section':row['bp_code'],
-            'property_link':', '.join(row.get('r_accounts') or [row['r_account']]),'map_id':row['map_id'] or '', 'neighborhood':row['neighborhood'] or '', 'tug':row['tug'] or ''}
-        planned.append({'key':key,'existing_item_id':next(iter(exact),None),'target':row['target_user_id'],
+            'appraiser':row['appraiser_initials'] or '','appraiser_code':row['bp_code'] or '','section':row['bp_code'] or '',
+            'property_link':', '.join(row.get('r_accounts') or ([row['r_account']] if row.get('r_account') else [])),'map_id':row['map_id'] or '', 'neighborhood':row['neighborhood'] or '', 'tug':row['tug'] or '', 'link_reason':'Find the underlying R account; this research task is distributed evenly across the four BP appraisers.' if research else row.get('assignment_basis') or ''}
+        planned.append({'key':key,'existing_item_id':next(iter(exact),None),'target':row['target_user_id'],'research_roster':research_roster if research else [],
             'business_name':row['business_name'],'legal_name':row['owner_name'],'source_address':raw.get('OP_ADDRESS'),
             'source_city':raw.get('OP_CITY'),'source_state':raw.get('OP_STATE'),'source_zip':raw.get('OP_ZIP'),
-            'property_id':row['property_id'],'r_account':row['r_account'],'tug':row['tug'],'map_id':row['map_id'],'neighborhood':row['neighborhood'],
-            'evidence':{'lcad_non1111_upload':True,'card_defaults':defaults,'imported_by':context.user_id,
+            'property_id':row['property_id'],'r_account':row['r_account'] if not research else None,'tug':row['tug'],'map_id':row['map_id'],'neighborhood':row['neighborhood'],
+            'evidence':{'lcad_non1111_upload':True,'workbook_review_kind':review_kind,'assignment_mode':'BALANCED_R_RESEARCH' if research else 'GEOGRAPHIC_BP','original_1111_reason':row.get('original_1111_reason'),'card_defaults':defaults,'imported_by':context.user_id,
                 'filename':filename[:255],'upload_digest':upload_digest,'reference_version':str(reference_version),
                 'worksheet':row['sheet'],'worksheet_row':row['row'],'source_row':raw,
                 'duplicate_status':row['duplicate_status'],'candidate_p_accounts':row['p_accounts'],'parcel_match_basis':row.get('parcel_match_basis'),'provided_r_account':row.get('provided_r_account'),'r_account_candidates':row.get('parcel_candidates',[]),'confirmed_address_links':row.get('confirmed_address_links',[]),'warnings':row['warnings']}})

@@ -78,7 +78,7 @@ def form(item,jurisdiction,summary):
     if workbook_review:
         defaults=(item.raw.get('evidence') or {}).get('card_defaults') or {}
         # Source facts are defaults only. These five appraisal decisions are never imported.
-        data.update({k:str(v or '') for k,v in defaults.items() if k in FIELDS and k not in ({'sic','legal_description'} | ({'appraiser','appraiser_code','section','tug','map_id','neighborhood','property_link'} if review else set()))})
+        data.update({k:str(v or '') for k,v in defaults.items() if k in FIELDS and k not in ({'sic','legal_description'} | ({'appraiser','appraiser_code','section','tug','map_id','neighborhood','property_link'} if review and review.get('bp_code') else set()))})
         data.update(sic='',legal_description='')
     data['segments']=[{key:'' for key in SEGMENT_FIELDS} for _ in range(4)]
     saved=item.raw.get('account_card_draft')
